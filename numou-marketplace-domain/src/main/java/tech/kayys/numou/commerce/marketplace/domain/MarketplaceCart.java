@@ -1,0 +1,132 @@
+package tech.kayys.numou.commerce.marketplace.domain;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.function.Function;
+
+/** Buyer cart; may span sellers but never creates a cross-seller order. */
+public record MarketplaceCart(
+        UUID id,
+        String tenantId,
+        String buyerPartyId,
+        List<MarketplaceCartLine> lines,
+        MarketplaceCartStatus status,
+        Instant createdAt,
+        Instant updatedAt) {
+
+    public MarketplaceCart {
+        Objects.requireNonNull(id, "id is required");
+        tenantId = required(tenantId, "tenantId");
+        buyerPartyId = required(buyerPartyId, "buyerPartyId");
+        lines = List.copyOf(Objects.requireNonNull(lines, "lines are required"));
+        Objects.requireNonNull(status, "status is required");
+        Objects.requireNonNull(createdAt, "createdAt is required");
+        Objects.requireNonNull(updatedAt, "updatedAt is required");
+        if (updatedAt.isBefore(createdAt)) throw new IllegalArgumentException("updatedAt cannot precede createdAt");
+        if (status == MarketplaceCartStatus.CHECKOUT_PENDING || status == MarketplaceCartStatus.CHECKED_OUT) {
+            if (lines.isEmpty()) throw new IllegalArgumentException("checkout cart must not be empty");
+        }
+        long uniqueListings = lines.stream().map(MarketplaceCartLine::listingId).distinct().count();
+        if (uniqueListings != lines.size()) throw new IllegalArgumentException("cart may contain only one line per listing");
+    }
+
+    public MarketplaceCart addLine(MarketplaceCartLine line, Instant now) {
+        requireActive();
+        Objects.requireNonNull(line, "line is required");
+        List<MarketplaceCartLine> changed = new ArrayList<>(lines);
+        int existing = indexOf(line.listingId());
+        if (existing >= 0) {
+            MarketplaceCartLine current = changed.get(existing);
+            if (!current.sellerPartyId().equals(line.sellerPartyId())
+                    || !current.offeringId().equals(line.offeringId()))
+                throw new IllegalArgumentException("listing identity cannot change within an existing cart line");
+            if (!current.priceQuoteId().equals(line.priceQuoteId()))
+                throw new IllegalArgumentException("price quote changed; refresh the existing cart line explicitly");
+            changed.set(existing, current.withQuantity(Math.addExact(current.quantity(), line.quantity())));
+        } else {
+            changed.add(line);
+        }
+        return revise(changed, status, now);
+    }
+
+    public MarketplaceCart changeQuantity(UUID listingId, int quantity, Instant now) {
+        requireActive();
+        Objects.requireNonNull(listingId, "listingId");
+        if (quantity < 1) throw new IllegalArgumentException("quantity must be positive");
+        List<MarketplaceCartLine> changed = new ArrayList<>(lines);
+        int index = indexOf(listingId);
+        if (index < 0) throw new IllegalArgumentException("listing not found in cart");
+        changed.set(index, changed.get(index).withQuantity(quantity));
+        return revise(changed, status, now);
+    }
+
+    public MarketplaceCart removeLine(UUID listingId, Instant now) {
+        requireActive();
+        Objects.requireNonNull(listingId, "listingId");
+        List<MarketplaceCartLine> changed = new ArrayList<>(lines);
+        if (!changed.removeIf(line -> line.listingId().equals(listingId)))
+            throw new IllegalArgumentException("listing not found in cart");
+        return revise(changed, status, now);
+    }
+
+    public MarketplaceCart beginCheckout(Instant now) {
+        requireActive();
+        if (lines.isEmpty()) throw new IllegalStateException("cannot checkout an empty cart");
+        return revise(lines, MarketplaceCartStatus.CHECKOUT_PENDING, now);
+    }
+
+    public CheckoutPlan createCheckoutPlan(Function<String, UUID> orderIdFactory) {
+        if (status != MarketplaceCartStatus.CHECKOUT_PENDING)
+            throw new IllegalStateException("cart must be checkout pending");
+        Objects.requireNonNull(orderIdFactory, "orderIdFactory");
+        List<SellerOrderDraft> orders = lines.stream()
+                .collect(java.util.stream.Collectors.groupingBy(
+                        MarketplaceCartLine::sellerPartyId,
+                        java.util.TreeMap::new,
+                        java.util.stream.Collectors.toList()))
+                .entrySet().stream()
+                .map(entry -> new SellerOrderDraft(
+                        Objects.requireNonNull(orderIdFactory.apply(entry.getKey()), "generated orderId"),
+                        entry.getKey(), entry.getValue()))
+                .toList();
+        return new CheckoutPlan(id, tenantId, buyerPartyId, orders);
+    }
+
+    public MarketplaceCart completeCheckout(Instant now) {
+        if (status != MarketplaceCartStatus.CHECKOUT_PENDING)
+            throw new IllegalStateException("only checkout-pending carts can be completed");
+        return revise(lines, MarketplaceCartStatus.CHECKED_OUT, now);
+    }
+
+    public MarketplaceCart abandon(Instant now) {
+        if (status == MarketplaceCartStatus.CHECKED_OUT || status == MarketplaceCartStatus.ABANDONED)
+            throw new IllegalStateException("cart cannot be abandoned from " + status);
+        return revise(lines, MarketplaceCartStatus.ABANDONED, now);
+    }
+
+    private void requireActive() {
+        if (status != MarketplaceCartStatus.ACTIVE)
+            throw new IllegalStateException("cart is not mutable from " + status);
+    }
+
+    private int indexOf(UUID listingId) {
+        for (int i = 0; i < lines.size(); i++) {
+            if (lines.get(i).listingId().equals(listingId)) return i;
+        }
+        return -1;
+    }
+
+    private MarketplaceCart revise(List<MarketplaceCartLine> nextLines, MarketplaceCartStatus nextStatus, Instant now) {
+        Objects.requireNonNull(now, "now is required");
+        if (now.isBefore(updatedAt)) throw new IllegalArgumentException("change time cannot precede updatedAt");
+        return new MarketplaceCart(id, tenantId, buyerPartyId, nextLines, nextStatus, createdAt, now);
+    }
+
+    private static String required(String value, String name) {
+        if (value == null || value.isBlank()) throw new IllegalArgumentException(name + " is required");
+        return value.trim();
+    }
+}
