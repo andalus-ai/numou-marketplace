@@ -12,6 +12,9 @@ This repository owns the Numou Marketplace capability. Keep it independently bui
 - Do not duplicate Offering/Product, Pricing, Inventory, Party/Identity, Fulfillment, Finance, Document, or Access Control ownership.
 - Finance owns money, commissions accounting, settlement, seller payables, payout, holds, refunds, and reconciliation. Marketplace stores references and orchestration state only.
 - Preserve seller-scoped order invariants. Multi-seller carts must split into seller orders through explicit checkout orchestration.
+- Storefront slugs are unique within a tenant; enforce uniqueness and one storefront per seller/tenant in persistence as well as application checks.
+- Discovery adapters must apply trusted tenant scope and published/visible listing filters. Caller filters must never override tenant scope.
+- Discovery projections are non-authoritative: resolve current price, availability, seller verification, and canonical offering data from their owning capabilities.
 - Prefer existing Numou capabilities and contracts before introducing new abstractions.
 
 ## Modules
