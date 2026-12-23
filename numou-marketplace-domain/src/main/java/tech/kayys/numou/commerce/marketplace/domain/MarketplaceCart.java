@@ -2,7 +2,6 @@ package tech.kayys.numou.commerce.marketplace.domain;
 
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
@@ -41,6 +40,9 @@ public record MarketplaceCart(
         int existing = indexOf(line.listingId());
         if (existing >= 0) {
             MarketplaceCartLine current = changed.get(existing);
+            if (!current.sellerPartyId().equals(line.sellerPartyId())
+                    || !current.offeringId().equals(line.offeringId()))
+                throw new IllegalArgumentException("listing identity cannot change within an existing cart line");
             if (!current.priceQuoteId().equals(line.priceQuoteId()))
                 throw new IllegalArgumentException("price quote changed; refresh the existing cart line explicitly");
             changed.set(existing, current.withQuantity(Math.addExact(current.quantity(), line.quantity())));
