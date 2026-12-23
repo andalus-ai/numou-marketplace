@@ -7,6 +7,9 @@ import tech.kayys.numou.commerce.marketplace.application.port.MarketplaceCartRep
 import tech.kayys.numou.commerce.marketplace.application.port.MarketplaceTenantContext;
 import tech.kayys.numou.commerce.marketplace.domain.CheckoutPlan;
 import tech.kayys.numou.commerce.marketplace.domain.MarketplaceCart;
+import tech.kayys.numou.commerce.marketplace.domain.MarketplaceCartStatus;
+import java.util.HashSet;
+import java.util.Set;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Objects;
@@ -39,17 +42,32 @@ public final class MarketplaceCheckoutApplicationService {
         MarketplaceCart cart = carts.findByTenantBuyerAndId(tenantId, buyerPartyId, cartId)
                 .orElseThrow(() -> new IllegalArgumentException("Cart not found"));
 
-        if (cart.status() == tech.kayys.numou.commerce.marketplace.domain.MarketplaceCartStatus.ACTIVE) {
+        if (cart.status() == MarketplaceCartStatus.ACTIVE) {
             cart = cart.beginCheckout(now);
             cart = carts.save(cart);
-        } else if (cart.status() != tech.kayys.numou.commerce.marketplace.domain.MarketplaceCartStatus.CHECKOUT_PENDING) {
+        } else if (cart.status() != MarketplaceCartStatus.CHECKOUT_PENDING) {
             throw new IllegalStateException("Cart cannot be checked out from " + cart.status());
         }
 
-        CheckoutPlan plan = cart.createCheckoutPlan(sellerPartyId -> stableOrderId(tenantId, cart.id(), sellerPartyId));
+        UUID stableCartId = cart.id();
+        CheckoutPlan plan = cart.createCheckoutPlan(sellerPartyId -> stableOrderId(tenantId, stableCartId, sellerPartyId));
         CheckoutExecutionResult result = checkoutExecution.execute(tenantId, buyerPartyId, plan);
-        carts.save(cart.completeCheckout(now));
+        validateResult(plan, result);
+        Instant completedAt = now.isBefore(cart.updatedAt()) ? cart.updatedAt() : now;
+        carts.save(cart.completeCheckout(completedAt));
         return result;
+    }
+
+    private static void validateResult(CheckoutPlan plan, CheckoutExecutionResult result) {
+        Objects.requireNonNull(result, "checkout execution result");
+        if (result.sellerOrders().size() != plan.sellerOrders().size())
+            throw new IllegalStateException("checkout execution returned an incomplete seller order set");
+        Set<String> expected = new HashSet<>();
+        plan.sellerOrders().forEach(order -> expected.add(order.sellerPartyId() + ":" + order.orderId()));
+        Set<String> actual = new HashSet<>();
+        result.sellerOrders().forEach(order -> actual.add(order.sellerPartyId() + ":" + order.orderId()));
+        if (actual.size() != result.sellerOrders().size() || !actual.equals(expected))
+            throw new IllegalStateException("checkout execution returned unexpected or duplicate seller orders");
     }
 
     private static UUID stableOrderId(String tenantId, UUID cartId, String sellerPartyId) {
