@@ -28,6 +28,14 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 5. Keep each seller order independently fulfillable, cancellable, refundable, and reconcilable.
 6. Enforce tenant-scoped unique storefront slugs and one storefront per seller/tenant with database constraints, not only application checks.
 
+## PostgreSQL infrastructure
+- `numou-marketplace-infrastructure` contains JDBC adapters and Flyway migrations; it depends on application/domain contracts and does not introduce framework coupling into those modules.
+- `V1__marketplace_storefront_listing_and_discovery.sql` creates tenant-scoped storefront/listing tables, database uniqueness constraints, a PostgreSQL full-text search projection, and an outbox table.
+- JDBC repository updates use `updated_at` compare-and-swap tokens supplied by the application service. Stale writes fail with `MarketplaceOptimisticLockException`.
+- Discovery queries always bind trusted tenant scope and join only PUBLISHED listings belonging to ACTIVE storefronts. Search projections are read-only/non-authoritative.
+- The outbox schema is provisioned for same-transaction domain-event writes; a dispatcher and atomic aggregate-plus-outbox writer are not yet implemented in this slice.
+- Apply migrations through Flyway using the infrastructure module's migration location (`classpath:db/migration`). Supply the `DataSource` and register the JDBC adapters in the host runtime.
+
 ## Next slices
 1. Concrete discovery index and PostgreSQL persistence, migrations, optimistic locking, and tenant-isolation integration tests.
 2. Concrete pricing/inventory/order adapters and a durable checkout saga/outbox.
