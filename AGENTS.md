@@ -17,6 +17,9 @@ This repository owns the Numou Marketplace capability. Keep it independently bui
 ## Modules
 - numou-marketplace-domain: pure marketplace domain model.
 - numou-marketplace-application: use cases and outbound ports.
+- Cart checkout may span sellers, but order drafts must be partitioned into exactly one order per seller. Stable order IDs must be derived from tenant + cart + seller so retries can resume without duplication.
+- Persist CHECKOUT_PENDING before invoking downstream checkout execution. Do not mark a cart CHECKED_OUT until the execution adapter returns the complete expected seller-order set.
+- Checkout adapters own idempotent downstream execution, pricing quote validation, inventory reservations, payment authorization/capture sequencing, and outbox/inbox recovery; Marketplace owns orchestration only.
 - numou-marketplace-infrastructure: persistence, messaging, and service adapters (add only when implemented).
 
 ## Quality gates
