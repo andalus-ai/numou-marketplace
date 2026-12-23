@@ -1,0 +1,25 @@
+# Repository Guidance
+
+## Purpose
+This repository owns the Numou Marketplace capability. Keep it independently buildable and deployable; do not couple its domain model to the Commerce aggregator.
+
+## Architecture rules
+- Keep domain modules free of framework, transport, persistence, and other service dependencies.
+- Separate domain, application ports/use cases, and infrastructure/adapters.
+- Derive tenant and actor identity from trusted execution/security context, never caller-supplied tenant fields.
+- Enforce tenant predicates in persistence queries and use optimistic concurrency for aggregate writes.
+- Use idempotency for externally retried commands and transactional outbox for integration events.
+- Do not duplicate Offering/Product, Pricing, Inventory, Party/Identity, Fulfillment, Finance, Document, or Access Control ownership.
+- Finance owns money, commissions accounting, settlement, seller payables, payout, holds, refunds, and reconciliation. Marketplace stores references and orchestration state only.
+- Preserve seller-scoped order invariants. Multi-seller carts must split into seller orders through explicit checkout orchestration.
+- Prefer existing Numou capabilities and contracts before introducing new abstractions.
+
+## Modules
+- numou-marketplace-domain: pure marketplace domain model.
+- numou-marketplace-application: use cases and outbound ports.
+- numou-marketplace-infrastructure: persistence, messaging, and service adapters (add only when implemented).
+
+## Quality gates
+- Add tests for domain transitions, tenant isolation, authorization, idempotency, concurrency, and outbox recovery.
+- Keep APIs versioned and integration contracts documented.
+- Do not claim a build or test passed unless it was actually run.
