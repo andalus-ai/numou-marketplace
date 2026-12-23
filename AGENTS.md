@@ -23,7 +23,10 @@ This repository owns the Numou Marketplace capability. Keep it independently bui
 - Cart checkout may span sellers, but order drafts must be partitioned into exactly one order per seller. Stable order IDs must be derived from tenant + cart + seller so retries can resume without duplication.
 - Persist CHECKOUT_PENDING before invoking downstream checkout execution. Do not mark a cart CHECKED_OUT until the execution adapter returns the complete expected seller-order set.
 - Checkout adapters own idempotent downstream execution, pricing quote validation, inventory reservations, payment authorization/capture sequencing, and outbox/inbox recovery; Marketplace owns orchestration only.
-- numou-marketplace-infrastructure: persistence, messaging, and service adapters (add only when implemented).
+- numou-marketplace-infrastructure: PostgreSQL JDBC adapters and Flyway migrations. Keep SQL and framework dependencies here.
+- Repository save operations use the prior aggregate `updated_at` as an optimistic compare-and-swap token; null is reserved for inserts.
+- Discovery SQL must always bind trusted tenant scope and expose only PUBLISHED listings for ACTIVE storefronts. Search projections are not authoritative source data.
+- Outbox rows must eventually be inserted in the same database transaction as the aggregate change; never publish integration events before commit.
 
 ## Quality gates
 - Add tests for domain transitions, tenant isolation, authorization, idempotency, concurrency, and outbox recovery.
