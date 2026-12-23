@@ -23,6 +23,8 @@ class MarketplaceCartTest {
         assertEquals(3, cart.lines().getFirst().quantity());
         assertThrows(IllegalArgumentException.class, () -> cart.addLine(
                 new MarketplaceCartLine(first.listingId(), first.offeringId(), first.sellerPartyId(), "quote-2", 1), T0.plusSeconds(3)));
+        assertThrows(IllegalArgumentException.class, () -> cart.addLine(
+                new MarketplaceCartLine(first.listingId(), first.offeringId(), "seller-b", first.priceQuoteId(), 1), T0.plusSeconds(3)));
     }
 
     @Test void decomposesMultiSellerCartIntoSellerScopedOrders() {
