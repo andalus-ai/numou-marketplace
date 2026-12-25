@@ -91,12 +91,20 @@ public final class JdbcCheckoutAttemptRepository implements CheckoutAttemptRepos
         Objects.requireNonNull(attempt, "attempt");
         if (attempt.version() != expectedVersion + 1)
             throw new IllegalArgumentException("attempt version must advance exactly once");
+        String allowedPreviousStates = switch (attempt.status()) {
+            case ORDERS_CREATED -> "'STARTED'";
+            case COMPLETED, FAILED -> "'STARTED', 'ORDERS_CREATED'";
+            case STARTED -> "'FAILED'";
+        };
         String sql = """
                 UPDATE marketplace_checkout_attempt
                 SET status = ?, version = ?, result = ?::jsonb, failure_code = ?, failure_message = ?,
                     updated_at = ?
                 WHERE tenant_id = ? AND id = ? AND version = ?
-                """;
+                  AND buyer_party_id = ? AND cart_id = ? AND idempotency_key = ?
+                  AND checkout_plan = ?::jsonb
+                  AND status IN (%s)
+                """.formatted(allowedPreviousStates);
         try (Connection c = dataSource.getConnection(); PreparedStatement s = c.prepareStatement(sql)) {
             s.setString(1, attempt.status().name());
             s.setLong(2, attempt.version());
@@ -107,6 +115,10 @@ public final class JdbcCheckoutAttemptRepository implements CheckoutAttemptRepos
             s.setString(7, attempt.tenantId());
             s.setObject(8, attempt.id());
             s.setLong(9, expectedVersion);
+            s.setString(10, attempt.buyerPartyId());
+            s.setObject(11, attempt.cartId());
+            s.setString(12, attempt.idempotencyKey());
+            s.setString(13, attempt.checkoutPlanJson());
             if (s.executeUpdate() != 1)
                 throw new MarketplaceOptimisticLockException("checkout attempt changed or does not belong to tenant");
             return attempt;
