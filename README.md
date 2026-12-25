@@ -20,7 +20,9 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - CheckoutExecutionPort is an integration boundary. Its adapter must enforce idempotency by tenant + cart, create orders in the authoritative order capability, coordinate downstream inventory/payment workflows, and use an outbox/inbox for reliable recovery.
 - Checkout completion verifies that the adapter returns exactly the planned seller/order pairs; incomplete, duplicate, or unexpected results do not mark the cart completed.
 - `MarketplaceOrder` models the seller-scoped commercial order lifecycle (`CREATED` → `SUBMITTED` → seller decision → fulfillment request/completion or cancellation). Mixed-seller lines and mixed currencies are rejected; payment, stock, and shipment states remain externally owned.
-- `MarketplaceOrderApplicationService` exposes buyer/seller/fulfillment-operator use cases behind tenant-scoped repository and trusted authorization ports. PostgreSQL persistence and atomic idempotent order creation remain pending.
+- `MarketplaceOrderApplicationService` exposes buyer/seller/fulfillment-operator use cases behind tenant-scoped repository and authorization ports.
+- `JdbcMarketplaceOrderRepository` persists order headers and immutable line snapshots in one transaction. Reads always include tenant + order predicates; lifecycle writes use a database compare-and-set on tenant + order + expected status.
+- V3 creates seller-scoped order tables and indexes. A composite tenant/order/seller foreign key prevents a line from being persisted under a different seller than its order. Order lines are immutable after creation.
 
 ## Required adapter guarantees
 1. Enforce tenant predicates and optimistic locking on aggregate writes.
