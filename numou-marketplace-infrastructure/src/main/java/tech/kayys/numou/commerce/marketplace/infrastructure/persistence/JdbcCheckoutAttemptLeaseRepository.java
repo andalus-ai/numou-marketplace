@@ -59,6 +59,43 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
     }
 
     @Override
+    public Optional<Claim> claimAttempt(String workerId, String tenantId, UUID attemptId,
+            Instant now, Instant leaseUntil, int maxAttempts) {
+        if (maxAttempts < 1) throw new IllegalArgumentException("maxAttempts must be positive");
+        String owner = required(workerId);
+        String tenant = required(tenantId);
+        Objects.requireNonNull(attemptId, "attemptId");
+        validateWindow(now, leaseUntil);
+        UUID token = UUID.randomUUID();
+        String sql = """
+                UPDATE marketplace_checkout_attempt
+                SET lease_owner = ?, lease_token = ?, lease_until = ?,
+                    lease_attempt_count = lease_attempt_count + 1
+                WHERE tenant_id = ? AND id = ?
+                  AND status IN ('STARTED', 'ORDERS_CREATED')
+                  AND lease_attempt_count < ?
+                  AND (lease_until IS NULL OR lease_until <= ?)
+                RETURNING *
+                """;
+        try (Connection c = dataSource.getConnection(); PreparedStatement s = c.prepareStatement(sql)) {
+            s.setString(1, owner);
+            s.setObject(2, token);
+            s.setTimestamp(3, Timestamp.from(leaseUntil));
+            s.setString(4, tenant);
+            s.setObject(5, attemptId);
+            s.setInt(6, maxAttempts);
+            s.setTimestamp(7, Timestamp.from(now));
+            try (ResultSet r = s.executeQuery()) {
+                if (!r.next()) return Optional.empty();
+                return Optional.of(new Claim(map(r), owner, token, leaseUntil,
+                        r.getInt("lease_attempt_count")));
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("could not claim checkout attempt", e);
+        }
+    }
+
+    @Override
     public boolean renew(UUID attemptId, String tenantId, UUID leaseToken, Instant now, Instant leaseUntil) {
         Objects.requireNonNull(attemptId);
         Objects.requireNonNull(leaseToken);
