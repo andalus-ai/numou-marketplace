@@ -109,7 +109,7 @@ class PostgresMarketplaceIntegrationTest {
             outbox.append(c, event("tenant-a", "marketplace-listing", listingId.toString(),
                     "marketplace.listing.published.v1"));
         }
-        Instant now = Instant.now();
+        Instant now = Instant.now().plusSeconds(5);
         var first = outbox.claim(1, now, Duration.ofSeconds(30)).getFirst();
         var recovered = outbox.claim(1, now.plusSeconds(31), Duration.ofSeconds(30)).getFirst();
         assertNotEquals(first.leaseToken(), recovered.leaseToken());
