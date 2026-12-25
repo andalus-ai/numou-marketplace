@@ -105,7 +105,9 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
             if (source == null || !seen.add(line.listingId())
                     || !source.offeringId().equals(line.offeringId())
                     || !source.sellerPartyId().equals(line.sellerPartyId())
-                    || !source.quantity().equals(line.quantity().intValueExact())
+                    || !source.quoteId().equals(line.priceQuoteId())
+                    || line.quantity() == null
+                    || BigDecimal.valueOf(source.quantity()).compareTo(line.quantity()) != 0
                     || line.unitPrice() == null || line.unitPrice().signum() < 0
                     || !quote.currency().equals(line.currency())
                     || line.productId() == null || line.productId().isBlank()
