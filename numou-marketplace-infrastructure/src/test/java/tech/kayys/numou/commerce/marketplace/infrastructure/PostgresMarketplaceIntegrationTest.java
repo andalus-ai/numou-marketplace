@@ -212,7 +212,7 @@ class PostgresMarketplaceIntegrationTest {
 
         var ordersCreated = first.attempt().ordersCreated(now.plusSeconds(3));
         leases.saveUnderLease(ordersCreated, first.attempt().version(), first.leaseToken(), now.plusSeconds(4));
-        assertTrue(leases.release(created.id(), "tenant-a", first.leaseToken(), now.plusSeconds(4)));
+        assertTrue(leases.release(created.id(), "tenant-a", first.leaseToken()));
 
         var second = leases.claimAttempt("worker-b", "tenant-a", created.id(),
                 now.plusSeconds(40), now.plusSeconds(70), 3).orElseThrow();
