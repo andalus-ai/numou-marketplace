@@ -3,7 +3,6 @@ package tech.kayys.numou.commerce.marketplace.application;
 import tech.kayys.numou.commerce.marketplace.application.port.MarketplaceActorContext;
 import tech.kayys.numou.commerce.marketplace.application.port.MarketplaceOrderAuthorization;
 import tech.kayys.numou.commerce.marketplace.application.port.MarketplaceOrderRepository;
-import tech.kayys.numou.commerce.marketplace.application.port.IdempotentMarketplaceOrderRepository;
 import tech.kayys.numou.commerce.marketplace.application.port.MarketplaceTenantContext;
 import tech.kayys.numou.commerce.marketplace.domain.MarketplaceOrder;
 import tech.kayys.numou.commerce.marketplace.domain.MarketplaceOrderLine;
@@ -15,18 +14,15 @@ import java.util.UUID;
 /** Use cases derive tenant and actor from authenticated execution context, never request parameters. */
 public final class MarketplaceOrderApplicationService {
     private final MarketplaceOrderRepository orders;
-    private final IdempotentMarketplaceOrderRepository idempotentOrders;
     private final MarketplaceOrderAuthorization authorization;
     private final MarketplaceTenantContext tenantContext;
     private final MarketplaceActorContext actorContext;
     private final Clock clock;
 
     public MarketplaceOrderApplicationService(MarketplaceOrderRepository orders,
-            IdempotentMarketplaceOrderRepository idempotentOrders,
             MarketplaceOrderAuthorization authorization, MarketplaceTenantContext tenantContext,
             MarketplaceActorContext actorContext, Clock clock) {
         this.orders = Objects.requireNonNull(orders);
-        this.idempotentOrders = Objects.requireNonNull(idempotentOrders);
         this.authorization = Objects.requireNonNull(authorization);
         this.tenantContext = Objects.requireNonNull(tenantContext);
         this.actorContext = Objects.requireNonNull(actorContext);
@@ -47,7 +43,7 @@ public final class MarketplaceOrderApplicationService {
                 lines, currency, clock.instant());
         authorization.requireBuyer(tenantId, actorId, proposed);
         String fingerprint = MarketplaceOrderRequestFingerprint.calculate(tenantId, actorId, currency, lines);
-        return idempotentOrders.createOrGet(tenantId, idempotencyKey, fingerprint, proposed);
+        return orders.createOrGet(tenantId, idempotencyKey, fingerprint, proposed);
     }
 
     public MarketplaceOrder submit(UUID id) {
