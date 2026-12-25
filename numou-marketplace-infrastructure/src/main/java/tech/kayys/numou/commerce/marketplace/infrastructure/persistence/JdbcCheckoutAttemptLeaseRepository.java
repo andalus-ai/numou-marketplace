@@ -70,9 +70,12 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
         String sql = """
                 UPDATE marketplace_checkout_attempt
                 SET lease_owner = ?, lease_token = ?, lease_until = ?,
-                    lease_attempt_count = lease_attempt_count + 1
+                    lease_attempt_count = lease_attempt_count + 1,
+                    status = CASE WHEN status = 'FAILED' THEN 'STARTED' ELSE status END,
+                    version = version + CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END,
+                    failure_code = NULL, failure_message = NULL
                 WHERE tenant_id = ? AND id = ?
-                  AND status IN ('STARTED', 'ORDERS_CREATED')
+                  AND status IN ('STARTED', 'ORDERS_CREATED', 'FAILED')
                   AND lease_attempt_count < ?
                   AND (lease_until IS NULL OR lease_until <= ?)
                 RETURNING *
