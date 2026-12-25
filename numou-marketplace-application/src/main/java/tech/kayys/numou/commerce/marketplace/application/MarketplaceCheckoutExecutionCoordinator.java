@@ -54,7 +54,7 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
         Map<UUID, CheckoutPricingPort.PricedCheckoutLine> pricedByListing = new HashMap<>();
         quote.lines().forEach(line -> pricedByListing.put(line.listingId(), line));
 
-        List<CheckoutExecutionResult.SellerOrderReference> created = new ArrayList<>();
+        Map<UUID, CheckoutInventoryReservationPort.Reservation> reservations = new HashMap<>();
         for (SellerOrderDraft sellerOrder : plan.sellerOrders()) {
             String reservationKey = idempotencyKey(tenantId, plan.cartId(), sellerOrder.orderId(), "inventory");
             CheckoutInventoryReservationPort.Reservation reservation = Objects.requireNonNull(
@@ -68,7 +68,12 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
             if (reservation.reservationId() == null || reservation.reservationId().isBlank()
                     || !"RESERVED".equals(reservation.status()))
                 throw new IllegalStateException("Inventory did not confirm the requested reservation");
+            reservations.put(sellerOrder.orderId(), reservation);
+        }
 
+        List<CheckoutExecutionResult.SellerOrderReference> created = new ArrayList<>();
+        for (SellerOrderDraft sellerOrder : plan.sellerOrders()) {
+            CheckoutInventoryReservationPort.Reservation reservation = reservations.get(sellerOrder.orderId());
             List<MarketplaceOrderLine> orderLines = sellerOrder.lines().stream().map(cartLine ->
                     toOrderLine(cartLine, pricedByListing.get(cartLine.listingId()), quote.currency())).toList();
             String orderKey = idempotencyKey(tenantId, plan.cartId(), sellerOrder.orderId(), "seller-order");
