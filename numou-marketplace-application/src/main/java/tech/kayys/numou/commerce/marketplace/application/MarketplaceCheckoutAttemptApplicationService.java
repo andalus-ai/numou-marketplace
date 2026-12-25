@@ -73,11 +73,6 @@ public final class MarketplaceCheckoutAttemptApplicationService {
         if (attempt.status() == CheckoutAttemptStatus.COMPLETED)
             return codec.decodeResult(attempt.resultJson());
 
-        if (attempt.status() == CheckoutAttemptStatus.FAILED) {
-            CheckoutAttempt retried = attempt.retry(laterThan(attempt.updatedAt()));
-            attempt = attempts.save(retried, attempt.version());
-        }
-
         Instant leaseNow = clock.instant();
         Optional<CheckoutAttemptLeaseRepository.Claim> claimResult = leases.claimAttempt(
                 workerId, tenantId, attempt.id(), leaseNow, leaseNow.plus(leaseDuration), maxLeaseAttempts);
