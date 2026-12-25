@@ -54,7 +54,7 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - The host runtime supplies dispatcher scheduling, database wiring, and any additional event subscribers. Keep the dispatcher and projection consumer in the infrastructure layer.
 
 ## Durable checkout attempts
-- V4 creates `marketplace_checkout_attempt`, enforcing one attempt per tenant/cart and one use of an idempotency key per tenant/buyer.
+- V5 creates `marketplace_checkout_attempt`, enforcing one attempt per tenant/cart and one use of an idempotency key per tenant/buyer.
 - Attempt states are `STARTED`, `ORDERS_CREATED`, `COMPLETED`, and `FAILED`; retries retain the same attempt and idempotency identity while incrementing the version.
 - The persisted plan is an immutable JSON snapshot. The repository returns the existing snapshot on duplicate create/load instead of replacing it with newer cart contents.
 - Attempt updates use compare-and-set on tenant + attempt ID + expected version. The recovery index targets unfinished attempts; a worker lease/claim API and service-level orchestration are the next implementation slice.
