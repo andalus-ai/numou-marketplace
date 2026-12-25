@@ -19,6 +19,8 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - MarketplaceCheckoutApplicationService resolves tenant and buyer from trusted context, persists CHECKOUT_PENDING before execution, and resumes pending checkout using stable seller order IDs.
 - CheckoutExecutionPort is an integration boundary. Its adapter must enforce idempotency by tenant + cart, create orders in the authoritative order capability, coordinate downstream inventory/payment workflows, and use an outbox/inbox for reliable recovery.
 - Checkout completion verifies that the adapter returns exactly the planned seller/order pairs; incomplete, duplicate, or unexpected results do not mark the cart completed.
+- `MarketplaceOrder` models the seller-scoped commercial order lifecycle (`CREATED` → `SUBMITTED` → seller decision → fulfillment request/completion or cancellation). Mixed-seller lines and mixed currencies are rejected; payment, stock, and shipment states remain externally owned.
+- `MarketplaceOrderApplicationService` exposes buyer/seller/fulfillment-operator use cases behind tenant-scoped repository and trusted authorization ports. PostgreSQL persistence and atomic idempotent order creation remain pending.
 
 ## Required adapter guarantees
 1. Enforce tenant predicates and optimistic locking on aggregate writes.
@@ -54,6 +56,7 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - GitHub Actions runs the Maven reactor on pull requests and pushes to `main`; its Ubuntu runner provides Docker for Testcontainers.
 
 ## Next slices
-1. Add end-to-end checkout saga persistence and concrete pricing/inventory/order adapters.
-2. Add event contract compatibility tests and subscriber inbox/deduplication where multiple consumers are introduced.
-3. Add versioned REST contracts, taxonomy synchronization, featured collections, and observability.
+1. Implement PostgreSQL order persistence with tenant-scoped reads, unique constraints, and atomic compare-and-set transitions; integrate it with the existing cart checkout port.
+2. Add durable checkout saga persistence and concrete pricing/inventory/order adapters.
+3. Add event contract compatibility tests and subscriber inbox/deduplication where multiple consumers are introduced.
+4. Add versioned REST contracts, taxonomy synchronization, featured collections, and observability.
