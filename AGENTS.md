@@ -32,3 +32,6 @@ This repository owns the Numou Marketplace capability. Keep it independently bui
 - Add tests for domain transitions, tenant isolation, authorization, idempotency, concurrency, and outbox recovery.
 - Keep APIs versioned and integration contracts documented.
 - Do not claim a build or test passed unless it was actually run.
+
+- Production lifecycle service wiring must inject `MarketplaceLifecycleEventWriter`; repository-only compatibility constructors do not emit integration events.
+- Discovery projection consumers must re-read tenant-scoped authoritative rows, and only index PUBLISHED listings whose seller storefront is ACTIVE. Projection handlers must be idempotent.

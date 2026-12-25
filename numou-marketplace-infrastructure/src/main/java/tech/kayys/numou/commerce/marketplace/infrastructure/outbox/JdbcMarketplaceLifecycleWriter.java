@@ -2,6 +2,8 @@ package tech.kayys.numou.commerce.marketplace.infrastructure.outbox;
 
 import tech.kayys.numou.commerce.marketplace.domain.MarketplaceListing;
 import tech.kayys.numou.commerce.marketplace.domain.MarketplaceStorefront;
+import tech.kayys.numou.commerce.marketplace.application.port.MarketplaceLifecycleEventWriter;
+import java.util.UUID;
 import java.sql.*;
 import java.time.Instant;
 import java.util.Objects;
@@ -10,7 +12,7 @@ import java.util.Objects;
  * Atomic lifecycle persistence boundary. Aggregate compare-and-swap and its integration
  * event are committed together; callers must not also save through standalone repositories.
  */
-public final class JdbcMarketplaceLifecycleWriter {
+public final class JdbcMarketplaceLifecycleWriter implements MarketplaceLifecycleEventWriter {
     private final JdbcMarketplaceTransaction transactions;
     private final JdbcMarketplaceOutboxStore outbox;
 
@@ -18,6 +20,33 @@ public final class JdbcMarketplaceLifecycleWriter {
             JdbcMarketplaceOutboxStore outbox) {
         this.transactions = Objects.requireNonNull(transactions);
         this.outbox = Objects.requireNonNull(outbox);
+    }
+
+    @Override
+    public MarketplaceListing saveListing(MarketplaceListing listing, Instant expectedUpdatedAt, String eventType) {
+        String payload = """
+            {"schemaVersion":1,"listingId":"%s","sellerPartyId":"%s","status":"%s","title":"%s","description":"%s"}
+            """.formatted(listing.id(), json(listing.sellerPartyId()), listing.status().name(),
+                    json(listing.title()), json(listing.description())).trim();
+        return saveListingAndAppend(listing, expectedUpdatedAt, new MarketplaceOutboxEvent(
+                UUID.randomUUID(), listing.tenantId(), "marketplace-listing",
+                listing.id().toString(), eventType, payload, listing.updatedAt()));
+    }
+
+    @Override
+    public MarketplaceStorefront saveStorefront(MarketplaceStorefront storefront, Instant expectedUpdatedAt, String eventType) {
+        String payload = """
+            {"schemaVersion":1,"storefrontId":"%s","sellerPartyId":"%s","status":"%s","slug":"%s"}
+            """.formatted(storefront.id(), json(storefront.sellerPartyId()),
+                    storefront.status().name(), json(storefront.slug())).trim();
+        return saveStorefrontAndAppend(storefront, expectedUpdatedAt, new MarketplaceOutboxEvent(
+                UUID.randomUUID(), storefront.tenantId(), "marketplace-storefront",
+                storefront.id().toString(), eventType, payload, storefront.updatedAt()));
+    }
+
+    private static String json(String value) {
+        return value.replace("\\", "\\\\").replace("\"", "\\\"")
+                .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
     }
 
     public MarketplaceListing saveListingAndAppend(MarketplaceListing listing,
