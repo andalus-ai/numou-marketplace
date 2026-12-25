@@ -41,6 +41,10 @@ The current standalone repository already owns listings, storefronts, discovery 
 
 Do not delete `numou-commerce/marketplace` until every source/test/migration has a reviewed destination, the Marketplace build and PostgreSQL integration suite pass, and the Commerce reactor no longer references the legacy module. Once those gates pass, replace the legacy tree with a short pointer to this repository and retain the Git history.
 
-## Status
+## Implementation progress
 
-This document records the consolidation boundary and migration inventory. It does not claim that source migration, build validation, or database verification is complete.
+- **Completed in this slice:** ported the seller-scoped `MarketplaceOrder` aggregate, immutable order-line snapshot, commercial lifecycle status, application service, authorization/repository ports, concurrency exception, and domain invariant tests into the existing standalone domain/application modules.
+- **Not yet completed:** PostgreSQL order adapter, durable idempotent order creation, checkout saga reconciliation, migration rebasing, and deletion of the legacy Commerce tree.
+- **Validation:** source and tests were committed to the consolidation branch. A Maven/Testcontainers run has not been executed in this environment; the PR CI must provide build evidence before merge.
+
+The migration remains intentionally incomplete until the remaining persistence and checkout work is verified.
