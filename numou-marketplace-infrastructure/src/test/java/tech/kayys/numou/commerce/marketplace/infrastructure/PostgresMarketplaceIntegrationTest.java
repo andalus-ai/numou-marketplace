@@ -87,7 +87,7 @@ class PostgresMarketplaceIntegrationTest {
             Callable<List<JdbcMarketplaceOutboxStore.ClaimedEvent>> claim = () -> {
                 ready.countDown();
                 assertTrue(start.await(5, TimeUnit.SECONDS));
-                return outbox.claim(1, Instant.now(), Duration.ofMinutes(1));
+                return outbox.claim(1, Instant.now().plusSeconds(5), Duration.ofMinutes(1));
             };
             Future<List<JdbcMarketplaceOutboxStore.ClaimedEvent>> first = workers.submit(claim);
             Future<List<JdbcMarketplaceOutboxStore.ClaimedEvent>> second = workers.submit(claim);
@@ -124,7 +124,7 @@ class PostgresMarketplaceIntegrationTest {
             outbox.append(c, event("tenant-a", "marketplace-listing", listingId.toString(),
                     "marketplace.listing.published.v1"));
         }
-        Instant now = Instant.now();
+        Instant now = Instant.now().plusSeconds(5);
         var claimed = outbox.claim(1, now, Duration.ofMinutes(1)).getFirst();
         Instant retryAt = now.plusSeconds(120);
         assertTrue(outbox.markFailed(claimed.eventId(), claimed.leaseToken(), retryAt, "temporary broker outage"));
