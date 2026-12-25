@@ -54,6 +54,51 @@ class MarketplaceCheckoutExecutionCoordinatorTest {
     }
 
     @Test
+    void retriesPartialReservationWithStableKeysBeforeCreatingAnyOrders() {
+        UUID listingA = UUID.randomUUID();
+        UUID listingB = UUID.randomUUID();
+        CheckoutPlan plan = plan(listingA, listingB);
+        List<String> reservationKeys = new ArrayList<>();
+        List<String> createdOrders = new ArrayList<>();
+        int[] sellerBCalls = {0};
+
+        CheckoutPricingPort pricing = (tenant, buyer, cart, lines) ->
+                new CheckoutPricingPort.CheckoutPriceQuote("quote-batch", "IDR",
+                        NOW.plusSeconds(60), List.of(
+                        priced(listingA, "seller-a", "quote-a", 1),
+                        priced(listingB, "seller-b", "quote-b", 2)));
+        CheckoutInventoryReservationPort inventory = request -> {
+            reservationKeys.add(request.sellerPartyId() + ":" + request.idempotencyKey());
+            if ("seller-b".equals(request.sellerPartyId()) && sellerBCalls[0]++ == 0)
+                throw new IllegalStateException("temporary Inventory failure");
+            return new CheckoutInventoryReservationPort.Reservation(
+                    "reservation-" + request.sellerPartyId(), "RESERVED", NOW.plusSeconds(300));
+        };
+        CheckoutSellerOrderPort orders = command -> {
+            createdOrders.add(command.sellerPartyId());
+            return new CheckoutExecutionResult.SellerOrderReference(
+                    command.sellerOrderId(), command.sellerPartyId(), "external-" + command.sellerPartyId());
+        };
+        MarketplaceCheckoutExecutionCoordinator coordinator = new MarketplaceCheckoutExecutionCoordinator(
+                pricing, inventory, orders, Clock.fixed(NOW, ZoneOffset.UTC));
+
+        assertThrows(IllegalStateException.class,
+                () -> coordinator.execute("tenant-a", "buyer-a", plan));
+        assertTrue(createdOrders.isEmpty(), "no seller order may be created after partial reservation failure");
+
+        CheckoutExecutionResult retried = coordinator.execute("tenant-a", "buyer-a", plan);
+
+        assertEquals(2, retried.sellerOrders().size());
+        assertEquals(List.of("seller-a", "seller-b", "seller-a", "seller-b"),
+                reservationKeys.stream().map(key -> key.substring(0, key.indexOf(':'))).toList());
+        assertEquals(reservationKeys.get(0), reservationKeys.get(2),
+                "retry must reuse seller A's reservation idempotency key");
+        assertEquals(reservationKeys.get(1), reservationKeys.get(3),
+                "retry must reuse seller B's reservation idempotency key");
+        assertEquals(List.of("seller-a", "seller-b"), createdOrders);
+    }
+
+    @Test
     void rejectsChangedQuoteBeforeReservingInventory() {
         UUID listing = UUID.randomUUID();
         CheckoutPlan plan = plan(listing, null);
