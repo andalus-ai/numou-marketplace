@@ -85,7 +85,7 @@ public final class MarketplaceCheckoutRecoveryService {
             }
             throw failure;
         } finally {
-            leases.release(claim.attempt().id(), claim.attempt().tenantId(), claim.leaseToken(), clock.instant());
+            leases.release(claim.attempt().id(), claim.attempt().tenantId(), claim.leaseToken());
         }
     }
 
