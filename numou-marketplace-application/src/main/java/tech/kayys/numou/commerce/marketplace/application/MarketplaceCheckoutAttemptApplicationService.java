@@ -100,12 +100,12 @@ public final class MarketplaceCheckoutAttemptApplicationService {
                     () -> new IllegalStateException("checkout attempt disappeared during execution"));
             if (current.status() == CheckoutAttemptStatus.STARTED) {
                 CheckoutAttempt ordersCreated = current.ordersCreated(laterThan(current.updatedAt()));
-                current = leases.saveUnderLease(ordersCreated, current.version(), claim.leaseToken());
+                current = leases.saveUnderLease(ordersCreated, current.version(), claim.leaseToken(), clock.instant());
             }
             CheckoutAttempt completed = current.complete(
                     requiredJson(codec.encodeResult(result), "encoded checkout result"),
                     laterThan(current.updatedAt()));
-            leases.saveUnderLease(completed, current.version(), claim.leaseToken());
+            leases.saveUnderLease(completed, current.version(), claim.leaseToken(), clock.instant());
             return result;
         } catch (RuntimeException failure) {
             try {
@@ -115,14 +115,14 @@ public final class MarketplaceCheckoutAttemptApplicationService {
                         || current.status() == CheckoutAttemptStatus.ORDERS_CREATED)) {
                     CheckoutAttempt failed = current.fail("CHECKOUT_EXECUTION_FAILED",
                             safeMessage(failure), laterThan(current.updatedAt()));
-                    leases.saveUnderLease(failed, current.version(), claim.leaseToken());
+                    leases.saveUnderLease(failed, current.version(), claim.leaseToken(), clock.instant());
                 }
             } catch (RuntimeException persistenceFailure) {
                 failure.addSuppressed(persistenceFailure);
             }
             throw failure;
         } finally {
-            leases.release(claim.attempt().id(), tenantId, claim.leaseToken());
+            leases.release(claim.attempt().id(), tenantId, claim.leaseToken(), clock.instant());
         }
     }
 
