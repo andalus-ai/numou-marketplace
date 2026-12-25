@@ -49,8 +49,8 @@ class MarketplaceCheckoutExecutionCoordinatorTest {
                 .execute("tenant-a", "buyer-a", plan);
 
         assertEquals(2, result.sellerOrders().size());
-        assertEquals(List.of("pricing", "reserve:seller-a", "order:seller-a",
-                "reserve:seller-b", "order:seller-b"), calls);
+        assertEquals(List.of("pricing", "reserve:seller-a", "reserve:seller-b",
+                "order:seller-a", "order:seller-b"), calls);
     }
 
     @Test
