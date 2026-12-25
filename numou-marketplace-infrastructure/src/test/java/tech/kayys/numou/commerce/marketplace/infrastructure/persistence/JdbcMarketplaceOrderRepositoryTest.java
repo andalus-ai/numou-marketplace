@@ -9,6 +9,8 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import tech.kayys.numou.commerce.marketplace.domain.MarketplaceOrder;
 import tech.kayys.numou.commerce.marketplace.domain.MarketplaceOrderLine;
 import tech.kayys.numou.commerce.marketplace.domain.MarketplaceOrderStatus;
+import tech.kayys.numou.commerce.marketplace.application.MarketplaceOrderRequestFingerprint;
+import tech.kayys.numou.commerce.marketplace.application.MarketplaceOrderIdempotencyConflictException;
 
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -67,6 +69,29 @@ class JdbcMarketplaceOrderRepositoryTest {
                 List.of(line("same"), line("same")), "IDR", order.createdAt());
         assertThrows(MarketplacePersistenceException.class, () -> repository.create(duplicateLines));
         assertTrue(repository.findByTenantAndId("tenant-a", duplicateLines.id()).isEmpty());
+    }
+
+
+    @Test
+    void idempotentCreateReturnsOriginalOrderAndRejectsChangedPayload() {
+        MarketplaceOrder proposed = order();
+        String fingerprint = MarketplaceOrderRequestFingerprint.calculate(
+                proposed.tenantId(), proposed.buyerId(), proposed.currency(), proposed.lines());
+        MarketplaceOrder first = repository.createOrGet("tenant-a", "checkout-key", fingerprint, proposed);
+        MarketplaceOrder retryCandidate = order();
+        MarketplaceOrder retry = repository.createOrGet("tenant-a", "checkout-key", fingerprint, retryCandidate);
+        assertEquals(first.id(), retry.id());
+        assertTrue(repository.findByTenantAndId("tenant-a", retryCandidate.id()).isEmpty());
+
+        MarketplaceOrderLine changed = new MarketplaceOrderLine("line-1", "different-product", "offering-1",
+                "seller-1", "Fresh produce", new BigDecimal("2.000"), "kg",
+                new BigDecimal("12500.00"), "IDR");
+        MarketplaceOrder changedOrder = MarketplaceOrder.create(UUID.randomUUID(), "tenant-a", "buyer-a",
+                List.of(changed), "IDR", Instant.parse("2026-12-25T00:00:00Z"));
+        String changedFingerprint = MarketplaceOrderRequestFingerprint.calculate(
+                changedOrder.tenantId(), changedOrder.buyerId(), changedOrder.currency(), changedOrder.lines());
+        assertThrows(MarketplaceOrderIdempotencyConflictException.class,
+                () -> repository.createOrGet("tenant-a", "checkout-key", changedFingerprint, changedOrder));
     }
 
     private static MarketplaceOrder order() {
