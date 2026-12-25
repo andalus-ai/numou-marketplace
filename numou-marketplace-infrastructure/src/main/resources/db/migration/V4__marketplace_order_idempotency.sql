@@ -8,7 +8,7 @@ CREATE TABLE marketplace_order_idempotency (
     CONSTRAINT uq_marketplace_order_idempotency_order UNIQUE (tenant_id, order_id),
     CONSTRAINT fk_marketplace_order_idempotency_order
         FOREIGN KEY (tenant_id, order_id)
-        REFERENCES marketplace_order (tenant_id, id) ON DELETE RESTRICT
+        REFERENCES marketplace_order (tenant_id, id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED
 );
 CREATE INDEX ix_marketplace_order_idempotency_created
     ON marketplace_order_idempotency (tenant_id, created_at DESC);
