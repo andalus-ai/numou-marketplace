@@ -42,9 +42,12 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - `JdbcMarketplaceOutboxStore.claim` uses PostgreSQL `FOR UPDATE SKIP LOCKED` and commits a lease before external publication. Expired leases can be reclaimed after worker failure.
 - `MarketplaceOutboxDispatcher` publishes outside the database transaction, marks delivery only when the lease token still matches, and schedules capped exponential retries. Publisher implementations must be idempotent by event ID (at-least-once delivery).
 - Event payloads are versioned by `eventType` (for example, `marketplace.listing.published.v1`); keep them tenant-scoped and free of secrets or authoritative pricing/inventory data.
-- The host runtime supplies scheduling, publisher transport, and dependency wiring. Existing application lifecycle services still use their repository ports; wiring them to the atomic lifecycle writer is a follow-up application-adapter integration step. A search-projection consumer is also a subsequent slice.
+- `MarketplaceLifecycleEventWriter` is the application port for atomic listing/storefront transitions. Inject `JdbcMarketplaceLifecycleWriter` through the lifecycle services' event-writer constructor; the compatibility constructors retain repository-only behavior and do not emit outbox events.
+- The JDBC writer creates versioned event envelopes and persists them with the aggregate update on the same connection. The dispatcher can use `JdbcMarketplaceDiscoveryProjectionConsumer` as its publisher for the six listing/storefront visibility event types.
+- The projection consumer re-reads source listing/storefront rows (never trusting event payload content), upserts visible listings, and removes rows when a listing is paused/archived or its storefront is not active. Processing is idempotent; use event ID deduplication for any additional external subscribers.
+- The host runtime supplies dispatcher scheduling, database wiring, and any additional event subscribers. Keep the dispatcher and projection consumer in the infrastructure layer.
 
 ## Next slices
-1. Concrete discovery index and PostgreSQL persistence, migrations, optimistic locking, and tenant-isolation integration tests.
+1. PostgreSQL integration tests for transaction rollback, concurrent outbox claims, lease expiry/recovery, retry scheduling, and projection visibility.
 2. Concrete pricing/inventory/order adapters and a durable checkout saga/outbox.
 3. Versioned REST/event contracts, taxonomy synchronization, featured collections, and observability.
