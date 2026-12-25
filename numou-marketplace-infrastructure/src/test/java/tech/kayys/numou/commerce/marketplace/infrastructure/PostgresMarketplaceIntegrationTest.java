@@ -76,15 +76,39 @@ class PostgresMarketplaceIntegrationTest {
 
     @Test
     void concurrentWorkersNeverLeaseTheSameEvent() throws Exception {
-        outbox.append(connection -> {}, event("tenant-a", "marketplace-listing", UUID.randomUUID().toString(),
-                "marketplace.listing.published.v1"));
+        try (Connection c = dataSource.getConnection()) {
+            outbox.append(c, event("tenant-a", "marketplace-listing", UUID.randomUUID().toString(),
+                    "marketplace.listing.published.v1"));
+        }
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Callable<List<JdbcMarketplaceOutboxStore.ClaimedEvent>> claim = () -> {
+                ready.countDown();
+                assertTrue(start.await(5, TimeUnit.SECONDS));
+                return outbox.claim(1, Instant.now(), Duration.ofMinutes(1));
+            };
+            Future<List<JdbcMarketplaceOutboxStore.ClaimedEvent>> first = workers.submit(claim);
+            Future<List<JdbcMarketplaceOutboxStore.ClaimedEvent>> second = workers.submit(claim);
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+            List<JdbcMarketplaceOutboxStore.ClaimedEvent> a = first.get(10, TimeUnit.SECONDS);
+            List<JdbcMarketplaceOutboxStore.ClaimedEvent> b = second.get(10, TimeUnit.SECONDS);
+            assertEquals(1, a.size() + b.size());
+            assertNotEquals(a.isEmpty(), b.isEmpty());
+        } finally {
+            workers.shutdownNow();
+        }
     }
 
     @Test
     void expiredLeaseCanBeRecoveredAndOldTokenCannotCompleteIt() {
         UUID listingId = UUID.randomUUID();
-        outbox.append(withConnection(), event("tenant-a", "marketplace-listing", listingId.toString(),
-                "marketplace.listing.published.v1"));
+        try (Connection c = dataSource.getConnection()) {
+            outbox.append(c, event("tenant-a", "marketplace-listing", listingId.toString(),
+                    "marketplace.listing.published.v1"));
+        }
         Instant now = Instant.now();
         var first = outbox.claim(1, now, Duration.ofSeconds(30)).getFirst();
         var recovered = outbox.claim(1, now.plusSeconds(31), Duration.ofSeconds(30)).getFirst();
@@ -132,10 +156,6 @@ class PostgresMarketplaceIntegrationTest {
         assertEquals(0, projectionCount("tenant-a", listingId));
     }
 
-    private Connection withConnection() {
-        try { return dataSource.getConnection(); }
-        catch (SQLException e) { throw new IllegalStateException(e); }
-    }
 
     private MarketplaceOutboxEvent event(String tenant, String aggregateType, String aggregateId, String type) {
         return new MarketplaceOutboxEvent(UUID.randomUUID(), tenant, aggregateType, aggregateId,
