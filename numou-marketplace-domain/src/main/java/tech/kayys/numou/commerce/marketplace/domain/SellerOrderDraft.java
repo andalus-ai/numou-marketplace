@@ -17,7 +17,8 @@ public record SellerOrderDraft(
         sellerPartyId = sellerPartyId.trim();
         lines = List.copyOf(Objects.requireNonNull(lines, "lines are required"));
         if (lines.isEmpty()) throw new IllegalArgumentException("seller order must contain at least one line");
-        if (lines.stream().anyMatch(line -> !sellerPartyId.equals(line.sellerPartyId())))
+        final String normalizedSellerPartyId = sellerPartyId;
+        if (lines.stream().anyMatch(line -> !normalizedSellerPartyId.equals(line.sellerPartyId())))
             throw new IllegalArgumentException("all order lines must belong to the same seller");
     }
 }
