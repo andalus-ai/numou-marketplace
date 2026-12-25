@@ -28,8 +28,8 @@ class MarketplaceCheckoutExecutionCoordinatorTest {
             assertEquals(2, lines.size());
             return new CheckoutPricingPort.CheckoutPriceQuote("quote-batch", "IDR",
                     NOW.plusSeconds(60), List.of(
-                    priced(listingA, "seller-a", "quote-a"),
-                    priced(listingB, "seller-b", "quote-b")));
+                    priced(listingA, "seller-a", "quote-a", 1),
+                    priced(listingB, "seller-b", "quote-b", 2)));
         };
         CheckoutInventoryReservationPort inventory = request -> {
             calls.add("reserve:" + request.sellerPartyId());
@@ -59,7 +59,7 @@ class MarketplaceCheckoutExecutionCoordinatorTest {
         CheckoutPlan plan = plan(listing, null);
         CheckoutPricingPort pricing = (tenant, buyer, cart, lines) ->
                 new CheckoutPricingPort.CheckoutPriceQuote("quote-batch", "IDR",
-                        NOW.plusSeconds(60), List.of(priced(listing, "seller-a", "stale-quote")));
+                        NOW.plusSeconds(60), List.of(priced(listing, "seller-a", "stale-quote", 1)));
         CheckoutInventoryReservationPort inventory = request -> {
             fail("Inventory must not be called for a mismatched quote");
             return null;
@@ -87,10 +87,10 @@ class MarketplaceCheckoutExecutionCoordinatorTest {
     }
 
     private static CheckoutPricingPort.PricedCheckoutLine priced(
-            UUID listing, String seller, String quoteId) {
+            UUID listing, String seller, String quoteId, int quantity) {
         String suffix = seller.substring("seller-".length());
         return new CheckoutPricingPort.PricedCheckoutLine(listing, "offering-" + suffix,
                 seller, quoteId, "product-" + suffix, "Item " + suffix,
-                BigDecimal.ONE, "EA", new BigDecimal("1250.00"), "IDR");
+                BigDecimal.valueOf(quantity), "EA", new BigDecimal("1250.00"), "IDR");
     }
 }
