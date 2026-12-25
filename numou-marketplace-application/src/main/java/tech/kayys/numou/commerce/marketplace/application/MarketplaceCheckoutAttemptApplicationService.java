@@ -122,7 +122,7 @@ public final class MarketplaceCheckoutAttemptApplicationService {
             }
             throw failure;
         } finally {
-            leases.release(claim.attempt().id(), tenantId, claim.leaseToken(), clock.instant());
+            leases.release(claim.attempt().id(), tenantId, claim.leaseToken());
         }
     }
 
