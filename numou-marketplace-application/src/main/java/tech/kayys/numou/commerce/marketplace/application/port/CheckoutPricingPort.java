@@ -19,6 +19,6 @@ public interface CheckoutPricingPort {
     }
 
     record PricedCheckoutLine(UUID listingId, String offeringId, String sellerPartyId,
-                              String productId, String description, BigDecimal quantity,
+                              String priceQuoteId, String productId, String description, BigDecimal quantity,
                               String unit, BigDecimal unitPrice, String currency) { }
 }
