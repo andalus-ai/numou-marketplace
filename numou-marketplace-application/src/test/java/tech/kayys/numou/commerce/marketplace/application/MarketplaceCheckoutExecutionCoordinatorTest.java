@@ -74,6 +74,26 @@ class MarketplaceCheckoutExecutionCoordinatorTest {
                 .execute("tenant-a", "buyer-a", plan));
     }
 
+    @Test
+    void rejectsExpiredReservationBeforeCreatingAnySellerOrder() {
+        UUID listing = UUID.randomUUID();
+        CheckoutPlan plan = plan(listing, null);
+        CheckoutPricingPort pricing = (tenant, buyer, cart, lines) ->
+                new CheckoutPricingPort.CheckoutPriceQuote("quote-batch", "IDR",
+                        NOW.plusSeconds(60), List.of(priced(listing, "seller-a", "quote-a", 1)));
+        CheckoutInventoryReservationPort inventory = request ->
+                new CheckoutInventoryReservationPort.Reservation(
+                        "reservation-expired", "RESERVED", NOW);
+        CheckoutSellerOrderPort orders = command -> {
+            fail("Orders must not be created with an expired reservation");
+            return null;
+        };
+
+        assertThrows(IllegalStateException.class, () -> new MarketplaceCheckoutExecutionCoordinator(
+                pricing, inventory, orders, Clock.fixed(NOW, ZoneOffset.UTC))
+                .execute("tenant-a", "buyer-a", plan));
+    }
+
     private static CheckoutPlan plan(UUID listingA, UUID listingB) {
         List<MarketplaceCartLine> lines = new ArrayList<>();
         lines.add(new MarketplaceCartLine(listingA, "offering-a", "seller-a", "quote-a", 1));
