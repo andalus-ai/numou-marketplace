@@ -105,12 +105,12 @@ public final class MarketplaceCheckoutAttemptApplicationService {
                     () -> new IllegalStateException("checkout attempt disappeared during execution"));
             if (current.status() == CheckoutAttemptStatus.STARTED) {
                 CheckoutAttempt ordersCreated = current.ordersCreated(laterThan(current.updatedAt()));
-                current = attempts.save(ordersCreated, current.version());
+                current = leases.saveUnderLease(ordersCreated, current.version(), claim.leaseToken());
             }
             CheckoutAttempt completed = current.complete(
                     requiredJson(codec.encodeResult(result), "encoded checkout result"),
                     laterThan(current.updatedAt()));
-            attempts.save(completed, current.version());
+            leases.saveUnderLease(completed, current.version(), claim.leaseToken());
             return result;
         } catch (RuntimeException failure) {
             try {
@@ -120,7 +120,7 @@ public final class MarketplaceCheckoutAttemptApplicationService {
                         || current.status() == CheckoutAttemptStatus.ORDERS_CREATED)) {
                     CheckoutAttempt failed = current.fail("CHECKOUT_EXECUTION_FAILED",
                             safeMessage(failure), laterThan(current.updatedAt()));
-                    attempts.save(failed, current.version());
+                    leases.saveUnderLease(failed, current.version(), claim.leaseToken());
                 }
             } catch (RuntimeException persistenceFailure) {
                 failure.addSuppressed(persistenceFailure);
