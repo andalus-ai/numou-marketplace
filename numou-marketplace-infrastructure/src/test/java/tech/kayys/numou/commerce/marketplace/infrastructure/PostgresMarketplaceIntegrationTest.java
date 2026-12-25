@@ -103,7 +103,7 @@ class PostgresMarketplaceIntegrationTest {
     }
 
     @Test
-    void expiredLeaseCanBeRecoveredAndOldTokenCannotCompleteIt() {
+    void expiredLeaseCanBeRecoveredAndOldTokenCannotCompleteIt() throws SQLException {
         UUID listingId = UUID.randomUUID();
         try (Connection c = dataSource.getConnection()) {
             outbox.append(c, event("tenant-a", "marketplace-listing", listingId.toString(),
