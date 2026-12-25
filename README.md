@@ -36,6 +36,14 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - The outbox schema is provisioned for same-transaction domain-event writes; a dispatcher and atomic aggregate-plus-outbox writer are not yet implemented in this slice.
 - Apply migrations through Flyway using the infrastructure module's migration location (`classpath:db/migration`). Supply the `DataSource` and register the JDBC adapters in the host runtime.
 
+## Transactional outbox infrastructure
+- V2 adds lease ownership, lease expiry, retry scheduling, and bounded diagnostic error storage to the outbox.
+- `JdbcMarketplaceTransaction` runs work on one JDBC connection; `JdbcMarketplaceLifecycleWriter` updates a listing/storefront with optimistic compare-and-swap and appends its event before the same commit.
+- `JdbcMarketplaceOutboxStore.claim` uses PostgreSQL `FOR UPDATE SKIP LOCKED` and commits a lease before external publication. Expired leases can be reclaimed after worker failure.
+- `MarketplaceOutboxDispatcher` publishes outside the database transaction, marks delivery only when the lease token still matches, and schedules capped exponential retries. Publisher implementations must be idempotent by event ID (at-least-once delivery).
+- Event payloads are versioned by `eventType` (for example, `marketplace.listing.published.v1`); keep them tenant-scoped and free of secrets or authoritative pricing/inventory data.
+- The host runtime supplies scheduling, publisher transport, and dependency wiring. Existing application lifecycle services still use their repository ports; wiring them to the atomic lifecycle writer is a follow-up application-adapter integration step. A search-projection consumer is also a subsequent slice.
+
 ## Next slices
 1. Concrete discovery index and PostgreSQL persistence, migrations, optimistic locking, and tenant-isolation integration tests.
 2. Concrete pricing/inventory/order adapters and a durable checkout saga/outbox.
