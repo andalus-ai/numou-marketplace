@@ -1,10 +1,6 @@
 package tech.kayys.numou.commerce.marketplace.application;
 
-import tech.kayys.numou.commerce.marketplace.application.port.CheckoutAttemptLeaseRepository;
-import tech.kayys.numou.commerce.marketplace.application.port.CheckoutAttemptRepository;
-import tech.kayys.numou.commerce.marketplace.application.port.CheckoutExecutionPort;
-import tech.kayys.numou.commerce.marketplace.application.port.CheckoutExecutionResult;
-import tech.kayys.numou.commerce.marketplace.application.port.CheckoutSnapshotCodec;
+import tech.kayys.numou.commerce.marketplace.application.port.*;
 import tech.kayys.numou.commerce.marketplace.domain.CheckoutAttempt;
 import tech.kayys.numou.commerce.marketplace.domain.CheckoutAttemptStatus;
 import tech.kayys.numou.commerce.marketplace.domain.CheckoutPlan;
@@ -16,28 +12,34 @@ import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.Callable;
 
-/** Claims and resumes one abandoned checkout attempt. Schedule from the host runtime/Gamelan. */
+/** Claims and resumes abandoned checkout attempts. Schedule from the host runtime/Gamelan. */
 public final class MarketplaceCheckoutRecoveryService {
     private final CheckoutAttemptLeaseRepository leases;
     private final CheckoutAttemptRepository attempts;
     private final CheckoutExecutionPort execution;
     private final CheckoutSnapshotCodec codec;
+    private final CheckoutLeaseHeartbeatRunner heartbeatRunner;
     private final Clock clock;
     private final Duration leaseDuration;
+    private final Duration heartbeatInterval;
     private final int maxAttempts;
 
     public MarketplaceCheckoutRecoveryService(CheckoutAttemptLeaseRepository leases,
             CheckoutAttemptRepository attempts, CheckoutExecutionPort execution,
-            CheckoutSnapshotCodec codec, Clock clock, Duration leaseDuration, int maxAttempts) {
+            CheckoutSnapshotCodec codec, CheckoutLeaseHeartbeatRunner heartbeatRunner,
+            Clock clock, Duration leaseDuration, Duration heartbeatInterval, int maxAttempts) {
         this.leases = Objects.requireNonNull(leases);
         this.attempts = Objects.requireNonNull(attempts);
         this.execution = Objects.requireNonNull(execution);
         this.codec = Objects.requireNonNull(codec);
+        this.heartbeatRunner = Objects.requireNonNull(heartbeatRunner);
         this.clock = Objects.requireNonNull(clock);
-        this.leaseDuration = Objects.requireNonNull(leaseDuration);
-        if (leaseDuration.isNegative() || leaseDuration.isZero())
-            throw new IllegalArgumentException("leaseDuration must be positive");
+        this.leaseDuration = positive(leaseDuration, "leaseDuration");
+        this.heartbeatInterval = positive(heartbeatInterval, "heartbeatInterval");
+        if (heartbeatInterval.compareTo(leaseDuration) >= 0)
+            throw new IllegalArgumentException("heartbeatInterval must be shorter than leaseDuration");
         if (maxAttempts < 1) throw new IllegalArgumentException("maxAttempts must be positive");
         this.maxAttempts = maxAttempts;
     }
@@ -52,8 +54,17 @@ public final class MarketplaceCheckoutRecoveryService {
         CheckoutAttempt attempt = claim.attempt();
         try {
             CheckoutPlan plan = Objects.requireNonNull(codec.decodePlan(attempt.checkoutPlanJson()));
-            CheckoutExecutionResult result = execution.execute(attempt.tenantId(), attempt.buyerPartyId(), plan);
-            validateResult(plan, result);
+            Callable<CheckoutExecutionResult> operation = () -> {
+                CheckoutExecutionResult result = execution.execute(attempt.tenantId(), attempt.buyerPartyId(), plan);
+                validateResult(plan, result);
+                return result;
+            };
+            CheckoutExecutionResult result = heartbeatRunner.execute(operation, () -> {
+                Instant heartbeatAt = clock.instant();
+                return leases.renew(attempt.id(), attempt.tenantId(), claim.leaseToken(),
+                        heartbeatAt, heartbeatAt.plus(leaseDuration));
+            }, heartbeatInterval);
+
             if (attempt.status() == CheckoutAttemptStatus.STARTED) {
                 CheckoutAttempt ordersCreated = attempt.ordersCreated(laterThan(attempt.updatedAt()));
                 attempt = attempts.save(ordersCreated, attempt.version());
@@ -96,6 +107,12 @@ public final class MarketplaceCheckoutRecoveryService {
     private static String requiredJson(String value) {
         if (value == null || value.isBlank() || !value.stripLeading().startsWith("{"))
             throw new IllegalArgumentException("encoded checkout result must be a JSON object");
+        return value;
+    }
+
+    private static Duration positive(Duration value, String name) {
+        Objects.requireNonNull(value, name);
+        if (value.isZero() || value.isNegative()) throw new IllegalArgumentException(name + " must be positive");
         return value;
     }
 
