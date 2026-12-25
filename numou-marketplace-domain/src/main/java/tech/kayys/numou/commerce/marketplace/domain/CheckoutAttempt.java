@@ -53,8 +53,8 @@ public record CheckoutAttempt(
     }
 
     public CheckoutAttempt fail(String code, String message, Instant at) {
-        if (status == CheckoutAttemptStatus.COMPLETED)
-            throw new IllegalStateException("completed checkout cannot fail");
+        if (status == CheckoutAttemptStatus.COMPLETED || status == CheckoutAttemptStatus.FAILED)
+            throw new IllegalStateException("terminal checkout attempt must be retried explicitly");
         if (at == null || at.isBefore(updatedAt)) throw new IllegalArgumentException("invalid transition time");
         return copy(CheckoutAttemptStatus.FAILED, version + 1, null,
                 required(code, "failureCode"), message == null ? "" : message, at);
