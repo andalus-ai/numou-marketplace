@@ -37,10 +37,13 @@ public final class JdbcMarketplaceDiscoveryProjectionConsumer implements Marketp
         String sql = "SELECT seller_party_id FROM marketplace_storefront WHERE tenant_id=? AND id=?";
         try (Connection c = dataSource.getConnection(); PreparedStatement s = c.prepareStatement(sql)) {
             s.setString(1, tenantId); s.setObject(2, storefrontId);
+            String sellerPartyId;
             try (ResultSet r = s.executeQuery()) {
                 if (!r.next()) return;
-                refreshSeller(c, tenantId, r.getString(1));
+                sellerPartyId = r.getString(1);
             }
+            // Close the active cursor before issuing additional statements on this connection.
+            refreshSeller(c, tenantId, sellerPartyId);
         }
     }
 

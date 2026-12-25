@@ -33,7 +33,7 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - `V1__marketplace_storefront_listing_and_discovery.sql` creates tenant-scoped storefront/listing tables, database uniqueness constraints, a PostgreSQL full-text search projection, and an outbox table.
 - JDBC repository updates use `updated_at` compare-and-swap tokens supplied by the application service. Stale writes fail with `MarketplaceOptimisticLockException`.
 - Discovery queries always bind trusted tenant scope and join only PUBLISHED listings belonging to ACTIVE storefronts. Search projections are read-only/non-authoritative.
-- The outbox schema is provisioned for same-transaction domain-event writes; a dispatcher and atomic aggregate-plus-outbox writer are not yet implemented in this slice.
+- The outbox schema supports same-transaction domain-event writes through `JdbcMarketplaceTransaction` and `JdbcMarketplaceLifecycleWriter`.
 - Apply migrations through Flyway using the infrastructure module's migration location (`classpath:db/migration`). Supply the `DataSource` and register the JDBC adapters in the host runtime.
 
 ## Transactional outbox infrastructure
@@ -47,7 +47,13 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - The projection consumer re-reads source listing/storefront rows (never trusting event payload content), upserts visible listings, and removes rows when a listing is paused/archived or its storefront is not active. Processing is idempotent; use event ID deduplication for any additional external subscribers.
 - The host runtime supplies dispatcher scheduling, database wiring, and any additional event subscribers. Keep the dispatcher and projection consumer in the infrastructure layer.
 
+## PostgreSQL integration tests
+- Infrastructure integration tests use Testcontainers with PostgreSQL 16 and apply the real Flyway migrations before exercising JDBC adapters.
+- Coverage includes aggregate/outbox atomic commit and rollback, competing outbox workers, expired-lease recovery and stale-token rejection, retry scheduling/attempt counts, tenant isolation, and discovery projection visibility/removal.
+- Run with `mvn --batch-mode -pl numou-marketplace-infrastructure -am verify`. Docker is required; the Testcontainers suite is configured to skip when Docker is unavailable.
+- GitHub Actions runs the Maven reactor on pull requests and pushes to `main`; its Ubuntu runner provides Docker for Testcontainers.
+
 ## Next slices
-1. PostgreSQL integration tests for transaction rollback, concurrent outbox claims, lease expiry/recovery, retry scheduling, and projection visibility.
-2. Concrete pricing/inventory/order adapters and a durable checkout saga/outbox.
-3. Versioned REST/event contracts, taxonomy synchronization, featured collections, and observability.
+1. Add end-to-end checkout saga persistence and concrete pricing/inventory/order adapters.
+2. Add event contract compatibility tests and subscriber inbox/deduplication where multiple consumers are introduced.
+3. Add versioned REST contracts, taxonomy synchronization, featured collections, and observability.
