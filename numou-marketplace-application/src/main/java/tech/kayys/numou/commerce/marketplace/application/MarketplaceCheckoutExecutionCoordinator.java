@@ -66,7 +66,8 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
                                             line.offeringId(), line.quantity())).toList())),
                     "Inventory returned no reservation");
             if (reservation.reservationId() == null || reservation.reservationId().isBlank()
-                    || !"RESERVED".equals(reservation.status()))
+                    || !"RESERVED".equals(reservation.status())
+                    || reservation.expiresAt() == null || !reservation.expiresAt().isAfter(clock.instant()))
                 throw new IllegalStateException("Inventory did not confirm the requested reservation");
             reservations.put(sellerOrder.orderId(), reservation);
         }
