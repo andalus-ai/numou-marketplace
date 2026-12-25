@@ -47,7 +47,13 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - The projection consumer re-reads source listing/storefront rows (never trusting event payload content), upserts visible listings, and removes rows when a listing is paused/archived or its storefront is not active. Processing is idempotent; use event ID deduplication for any additional external subscribers.
 - The host runtime supplies dispatcher scheduling, database wiring, and any additional event subscribers. Keep the dispatcher and projection consumer in the infrastructure layer.
 
+## PostgreSQL integration tests
+- Infrastructure integration tests use Testcontainers with PostgreSQL 16 and apply the real Flyway migrations before exercising JDBC adapters.
+- Coverage includes aggregate/outbox atomic commit and rollback, competing outbox workers, expired-lease recovery and stale-token rejection, retry scheduling/attempt counts, tenant isolation, and discovery projection visibility/removal.
+- Run with `mvn --batch-mode -pl numou-marketplace-infrastructure -am verify`. Docker is required; the Testcontainers suite is configured to skip when Docker is unavailable.
+- GitHub Actions runs the Maven reactor on pull requests and pushes to `main`; its Ubuntu runner provides Docker for Testcontainers.
+
 ## Next slices
-1. PostgreSQL integration tests for transaction rollback, concurrent outbox claims, lease expiry/recovery, retry scheduling, and projection visibility.
-2. Concrete pricing/inventory/order adapters and a durable checkout saga/outbox.
-3. Versioned REST/event contracts, taxonomy synchronization, featured collections, and observability.
+1. Add end-to-end checkout saga persistence and concrete pricing/inventory/order adapters.
+2. Add event contract compatibility tests and subscriber inbox/deduplication where multiple consumers are introduced.
+3. Add versioned REST contracts, taxonomy synchronization, featured collections, and observability.
