@@ -216,7 +216,7 @@ class PostgresMarketplaceIntegrationTest {
 
         var second = leases.claimAttempt("worker-b", "tenant-a", created.id(),
                 now.plusSeconds(40), now.plusSeconds(70), 3).orElseThrow();
-        var completed = second.attempt().complete("{\\"sellerOrders\\":[]}", now.plusSeconds(41));
+        var completed = second.attempt().complete("{\"sellerOrders\":[]}", now.plusSeconds(41));
         leases.saveUnderLease(completed, second.attempt().version(), second.leaseToken(), now.plusSeconds(42));
 
         var staleFailure = ordersCreated.fail("STALE", "old worker", now.plusSeconds(42));
