@@ -157,6 +157,53 @@ class PostgresMarketplaceIntegrationTest {
     }
 
 
+    @Test
+    void checkoutAttemptCreationIsIdempotentAndTenantScoped() {
+        JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
+        Instant now = Instant.now();
+        UUID cartId = UUID.randomUUID();
+        var first = checkoutAttempt("tenant-a", "buyer-a", cartId, "checkout-1", now);
+        var created = attempts.createOrLoad(first);
+        var replay = attempts.createOrLoad(checkoutAttempt("tenant-a", "buyer-a", cartId,
+                "checkout-1", now.plusSeconds(1)));
+
+        assertEquals(first.id(), created.id());
+        assertEquals(first.id(), replay.id());
+        assertEquals(0, replay.version());
+        assertEquals(first.checkoutPlanJson(), replay.checkoutPlanJson());
+        assertTrue(attempts.findByTenantAndIdempotencyKey("tenant-a", "buyer-a", "checkout-1").isPresent());
+        assertTrue(attempts.findByTenantAndIdempotencyKey("tenant-b", "buyer-a", "checkout-1").isEmpty());
+        assertThrows(IllegalStateException.class, () -> attempts.createOrLoad(
+                checkoutAttempt("tenant-a", "buyer-a", UUID.randomUUID(), "checkout-1", now)));
+    }
+
+    @Test
+    void checkoutAttemptUsesOptimisticVersionAndPersistsProgress() {
+        JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
+        Instant now = Instant.now();
+        var created = attempts.createOrLoad(checkoutAttempt(
+                "tenant-a", "buyer-a", UUID.randomUUID(), "checkout-2", now));
+        var ordersCreated = created.ordersCreated(now.plusSeconds(1));
+        attempts.save(ordersCreated, created.version());
+
+        var completed = ordersCreated.complete("{\"sellerOrders\":[]}", now.plusSeconds(2));
+        attempts.save(completed, ordersCreated.version());
+        assertEquals("COMPLETED", attempts.findByTenantAndIdempotencyKey(
+                "tenant-a", "buyer-a", "checkout-2").orElseThrow().status().name());
+
+        assertThrows(MarketplaceOptimisticLockException.class,
+                () -> attempts.save(ordersCreated, created.version()));
+    }
+
+    private tech.kayys.numou.commerce.marketplace.domain.CheckoutAttempt checkoutAttempt(
+            String tenant, String buyer, UUID cartId, String key, Instant now) {
+        return new tech.kayys.numou.commerce.marketplace.domain.CheckoutAttempt(
+                UUID.randomUUID(), tenant, buyer, cartId, key,
+                "{\"cartId\":\"" + cartId + "\"}",
+                tech.kayys.numou.commerce.marketplace.domain.CheckoutAttemptStatus.STARTED,
+                0, null, null, null, now, now);
+    }
+
     private MarketplaceOutboxEvent event(String tenant, String aggregateType, String aggregateId, String type) {
         return new MarketplaceOutboxEvent(UUID.randomUUID(), tenant, aggregateType, aggregateId,
                 type, "{\"schemaVersion\":1}", Instant.now());
