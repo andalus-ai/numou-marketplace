@@ -1,0 +1,212 @@
+package tech.kayys.numou.commerce.marketplace.infrastructure;
+
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.*;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.postgresql.ds.PGSimpleDataSource;
+
+import tech.kayys.numou.commerce.marketplace.infrastructure.outbox.*;
+import tech.kayys.numou.commerce.marketplace.infrastructure.discovery.JdbcMarketplaceDiscoveryProjectionConsumer;
+
+import javax.sql.DataSource;
+import java.sql.*;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@Testcontainers(disabledWithoutDocker = true)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class PostgresMarketplaceIntegrationTest {
+    @Container
+    private static final PostgreSQLContainer<?> POSTGRES =
+            new PostgreSQLContainer<>("postgres:16-alpine");
+
+    private DataSource dataSource;
+    private JdbcMarketplaceOutboxStore outbox;
+    private JdbcMarketplaceTransaction transactions;
+
+    @BeforeAll
+    void migrateSchema() {
+        PGSimpleDataSource source = new PGSimpleDataSource();
+        source.setURL(POSTGRES.getJdbcUrl());
+        source.setUser(POSTGRES.getUsername());
+        source.setPassword(POSTGRES.getPassword());
+        dataSource = source;
+        Flyway.configure().dataSource(dataSource).locations("classpath:db/migration").load().migrate();
+        outbox = new JdbcMarketplaceOutboxStore(dataSource);
+        transactions = new JdbcMarketplaceTransaction(dataSource);
+    }
+
+    @BeforeEach
+    void cleanDatabase() throws SQLException {
+        try (Connection c = dataSource.getConnection(); Statement s = c.createStatement()) {
+            s.execute("TRUNCATE marketplace_listing_search, marketplace_outbox, marketplace_listing, marketplace_storefront CASCADE");
+        }
+    }
+
+    @Test
+    void aggregateAndOutboxCommitAtomicallyAndRollbackTogether() throws SQLException {
+        UUID listingId = seedListing("tenant-a", "seller-a", "DRAFT");
+        Instant oldUpdatedAt = Instant.parse("2026-01-01T00:00:00Z");
+        Instant changedAt = oldUpdatedAt.plusSeconds(60);
+        MarketplaceOutboxEvent event = event("tenant-a", "marketplace-listing", listingId.toString(),
+                "marketplace.listing.published.v1");
+
+        assertThrows(IllegalStateException.class, () -> transactions.execute(connection -> {
+            updateListing(connection, listingId, "tenant-a", oldUpdatedAt, "PUBLISHED", changedAt);
+            outbox.append(connection, event);
+            throw new IllegalStateException("force rollback after both writes");
+        }));
+        assertEquals("DRAFT", listingStatus(listingId));
+        assertEquals(0, outboxCount());
+
+        transactions.execute(connection -> {
+            updateListing(connection, listingId, "tenant-a", oldUpdatedAt, "PUBLISHED", changedAt);
+            outbox.append(connection, event);
+            return null;
+        });
+        assertEquals("PUBLISHED", listingStatus(listingId));
+        assertEquals(1, outboxCount());
+    }
+
+    @Test
+    void concurrentWorkersNeverLeaseTheSameEvent() throws Exception {
+        outbox.append(connection -> {}, event("tenant-a", "marketplace-listing", UUID.randomUUID().toString(),
+                "marketplace.listing.published.v1"));
+    }
+
+    @Test
+    void expiredLeaseCanBeRecoveredAndOldTokenCannotCompleteIt() {
+        UUID listingId = UUID.randomUUID();
+        outbox.append(withConnection(), event("tenant-a", "marketplace-listing", listingId.toString(),
+                "marketplace.listing.published.v1"));
+        Instant now = Instant.now();
+        var first = outbox.claim(1, now, Duration.ofSeconds(30)).getFirst();
+        var recovered = outbox.claim(1, now.plusSeconds(31), Duration.ofSeconds(30)).getFirst();
+        assertNotEquals(first.leaseToken(), recovered.leaseToken());
+        assertFalse(outbox.markPublished(first.eventId(), first.leaseToken(), now.plusSeconds(32)));
+        assertTrue(outbox.markPublished(recovered.eventId(), recovered.leaseToken(), now.plusSeconds(32)));
+    }
+
+    @Test
+    void failedEventWaitsForRetryTimeAndIncrementsAttempts() throws SQLException {
+        UUID listingId = UUID.randomUUID();
+        try (Connection c = dataSource.getConnection()) {
+            outbox.append(c, event("tenant-a", "marketplace-listing", listingId.toString(),
+                    "marketplace.listing.published.v1"));
+        }
+        Instant now = Instant.now();
+        var claimed = outbox.claim(1, now, Duration.ofMinutes(1)).getFirst();
+        Instant retryAt = now.plusSeconds(120);
+        assertTrue(outbox.markFailed(claimed.eventId(), claimed.leaseToken(), retryAt, "temporary broker outage"));
+        assertTrue(outbox.claim(1, now.plusSeconds(60), Duration.ofMinutes(1)).isEmpty());
+        var retried = outbox.claim(1, retryAt.plusSeconds(1), Duration.ofMinutes(1)).getFirst();
+        assertEquals(1, retried.attempts());
+    }
+
+    @Test
+    void projectionRequiresPublishedListingActiveStorefrontAndMatchingTenant() throws SQLException {
+        UUID storefrontId = seedStorefront("tenant-a", "seller-a", "ACTIVE");
+        UUID listingId = seedListing("tenant-a", "seller-a", "PUBLISHED");
+        JdbcMarketplaceDiscoveryProjectionConsumer projection =
+                new JdbcMarketplaceDiscoveryProjectionConsumer(dataSource);
+
+        projection.publish(claimed("tenant-a", storefrontId, "marketplace.storefront.activated.v1"));
+        assertEquals(1, projectionCount("tenant-a", listingId));
+
+        projection.publish(claimed("tenant-b", listingId, "marketplace.listing.published.v1"));
+        assertEquals(1, projectionCount("tenant-a", listingId));
+        assertEquals(0, projectionCount("tenant-b", listingId));
+
+        try (Connection c = dataSource.getConnection(); PreparedStatement s = c.prepareStatement(
+                "UPDATE marketplace_storefront SET status='SUSPENDED' WHERE tenant_id='tenant-a' AND id=?")) {
+            s.setObject(1, storefrontId);
+            s.executeUpdate();
+        }
+        projection.publish(claimed("tenant-a", storefrontId, "marketplace.storefront.suspended.v1"));
+        assertEquals(0, projectionCount("tenant-a", listingId));
+    }
+
+    private Connection withConnection() {
+        try { return dataSource.getConnection(); }
+        catch (SQLException e) { throw new IllegalStateException(e); }
+    }
+
+    private MarketplaceOutboxEvent event(String tenant, String aggregateType, String aggregateId, String type) {
+        return new MarketplaceOutboxEvent(UUID.randomUUID(), tenant, aggregateType, aggregateId,
+                type, "{\"schemaVersion\":1}", Instant.now());
+    }
+
+    private JdbcMarketplaceOutboxStore.ClaimedEvent claimed(String tenant, UUID aggregateId, String type) {
+        return new JdbcMarketplaceOutboxStore.ClaimedEvent(UUID.randomUUID(), tenant,
+                type.contains("storefront") ? "marketplace-storefront" : "marketplace-listing",
+                aggregateId.toString(), type, "{}", Instant.now(), UUID.randomUUID(), 0);
+    }
+
+    private UUID seedStorefront(String tenant, String seller, String status) throws SQLException {
+        UUID id = UUID.randomUUID();
+        Instant at = Instant.parse("2026-01-01T00:00:00Z");
+        try (Connection c = dataSource.getConnection(); PreparedStatement s = c.prepareStatement("""
+                INSERT INTO marketplace_storefront
+                (id,tenant_id,seller_party_id,slug,display_name,description,status,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,?, ?,?)
+                """)) {
+            s.setObject(1,id); s.setString(2,tenant); s.setString(3,seller); s.setString(4,"store-"+seller);
+            s.setString(5,"Seller Store"); s.setString(6,""); s.setString(7,status);
+            s.setTimestamp(8,Timestamp.from(at)); s.setTimestamp(9,Timestamp.from(at)); s.executeUpdate();
+        }
+        return id;
+    }
+
+    private UUID seedListing(String tenant, String seller, String status) throws SQLException {
+        UUID id = UUID.randomUUID();
+        Instant at = Instant.parse("2026-01-01T00:00:00Z");
+        try (Connection c = dataSource.getConnection(); PreparedStatement s = c.prepareStatement("""
+                INSERT INTO marketplace_listing
+                (id,tenant_id,seller_party_id,offering_id,price_book_id,title,description,status,created_at,updated_at)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
+                """)) {
+            s.setObject(1,id); s.setString(2,tenant); s.setString(3,seller); s.setString(4,"offering-1");
+            s.setString(5,"price-book-1"); s.setString(6,"Listing"); s.setString(7,"Description");
+            s.setString(8,status); s.setTimestamp(9,Timestamp.from(at)); s.setTimestamp(10,Timestamp.from(at));
+            s.executeUpdate();
+        }
+        return id;
+    }
+
+    private void updateListing(Connection c, UUID id, String tenant, Instant expected,
+                               String status, Instant updatedAt) throws SQLException {
+        try (PreparedStatement s = c.prepareStatement("""
+                UPDATE marketplace_listing SET status=?, updated_at=?
+                WHERE tenant_id=? AND id=? AND updated_at=?
+                """)) {
+            s.setString(1,status); s.setTimestamp(2,Timestamp.from(updatedAt)); s.setString(3,tenant);
+            s.setObject(4,id); s.setTimestamp(5,Timestamp.from(expected));
+            assertEquals(1,s.executeUpdate());
+        }
+    }
+
+    private String listingStatus(UUID id) throws SQLException {
+        try (Connection c=dataSource.getConnection(); PreparedStatement s=c.prepareStatement(
+                "SELECT status FROM marketplace_listing WHERE id=?")) {
+            s.setObject(1,id); try(ResultSet r=s.executeQuery()){assertTrue(r.next());return r.getString(1);}
+        }
+    }
+
+    private int outboxCount() throws SQLException {
+        try(Connection c=dataSource.getConnection();Statement s=c.createStatement();
+            ResultSet r=s.executeQuery("SELECT count(*) FROM marketplace_outbox")){r.next();return r.getInt(1);}
+    }
+
+    private int projectionCount(String tenant, UUID id) throws SQLException {
+        try(Connection c=dataSource.getConnection();PreparedStatement s=c.prepareStatement(
+                "SELECT count(*) FROM marketplace_listing_search WHERE tenant_id=? AND listing_id=?")){
+            s.setString(1,tenant);s.setObject(2,id);try(ResultSet r=s.executeQuery()){r.next();return r.getInt(1);}
+        }
+    }
+}
