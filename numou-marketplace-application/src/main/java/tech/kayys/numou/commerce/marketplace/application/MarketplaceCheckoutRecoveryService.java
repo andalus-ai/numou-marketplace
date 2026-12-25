@@ -52,16 +52,18 @@ public final class MarketplaceCheckoutRecoveryService {
         if (optional.isEmpty()) return false;
         CheckoutAttemptLeaseRepository.Claim claim = optional.get();
         CheckoutAttempt attempt = claim.attempt();
+        final CheckoutAttempt claimedAttempt = attempt;
         try {
-            CheckoutPlan plan = Objects.requireNonNull(codec.decodePlan(attempt.checkoutPlanJson()));
+            CheckoutPlan plan = Objects.requireNonNull(codec.decodePlan(claimedAttempt.checkoutPlanJson()));
             Callable<CheckoutExecutionResult> operation = () -> {
-                CheckoutExecutionResult result = execution.execute(attempt.tenantId(), attempt.buyerPartyId(), plan);
+                CheckoutExecutionResult result = execution.execute(
+                        claimedAttempt.tenantId(), claimedAttempt.buyerPartyId(), plan);
                 validateResult(plan, result);
                 return result;
             };
             CheckoutExecutionResult result = heartbeatRunner.execute(operation, () -> {
                 Instant heartbeatAt = clock.instant();
-                return leases.renew(attempt.id(), attempt.tenantId(), claim.leaseToken(),
+                return leases.renew(claimedAttempt.id(), claimedAttempt.tenantId(), claim.leaseToken(),
                         heartbeatAt, heartbeatAt.plus(leaseDuration));
             }, heartbeatInterval);
 
@@ -85,7 +87,7 @@ public final class MarketplaceCheckoutRecoveryService {
             }
             throw failure;
         } finally {
-            leases.release(claim.attempt().id(), claim.attempt().tenantId(), claim.leaseToken());
+            leases.release(claimedAttempt.id(), claimedAttempt.tenantId(), claim.leaseToken());
         }
     }
 
