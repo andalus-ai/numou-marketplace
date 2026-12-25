@@ -46,7 +46,7 @@ class PostgresMarketplaceIntegrationTest {
     @BeforeEach
     void cleanDatabase() throws SQLException {
         try (Connection c = dataSource.getConnection(); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE marketplace_listing_search, marketplace_outbox, marketplace_listing, marketplace_storefront CASCADE");
+            s.execute("TRUNCATE marketplace_checkout_attempt, marketplace_listing_search, marketplace_outbox, marketplace_listing, marketplace_storefront CASCADE");
         }
     }
 
@@ -194,6 +194,52 @@ class PostgresMarketplaceIntegrationTest {
 
         assertThrows(MarketplaceOptimisticLockException.class,
                 () -> attempts.save(ordersCreated, created.version()));
+    }
+
+
+    @Test
+    void checkoutLeaseSerializesWorkersAndFencesStaleLifecycleWrites() {
+        JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
+        JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
+        Instant now = Instant.now();
+        var created = attempts.createOrLoad(checkoutAttempt(
+                "tenant-a", "buyer-a", UUID.randomUUID(), "checkout-lease-1", now));
+
+        var first = leases.claimAttempt("worker-a", "tenant-a", created.id(),
+                now.plusSeconds(1), now.plusSeconds(31), 3).orElseThrow();
+        assertTrue(leases.claimAttempt("worker-b", "tenant-a", created.id(),
+                now.plusSeconds(2), now.plusSeconds(32), 3).isEmpty());
+
+        var ordersCreated = first.attempt().ordersCreated(now.plusSeconds(3));
+        leases.saveUnderLease(ordersCreated, first.attempt().version(), first.leaseToken(), now.plusSeconds(4));
+        assertTrue(leases.release(created.id(), "tenant-a", first.leaseToken()));
+
+        var second = leases.claimAttempt("worker-b", "tenant-a", created.id(),
+                now.plusSeconds(40), now.plusSeconds(70), 3).orElseThrow();
+        var completed = second.attempt().complete("{\"sellerOrders\":[]}", now.plusSeconds(41));
+        leases.saveUnderLease(completed, second.attempt().version(), second.leaseToken(), now.plusSeconds(42));
+
+        var staleFailure = ordersCreated.fail("STALE", "old worker", now.plusSeconds(42));
+        assertThrows(MarketplaceOptimisticLockException.class,
+                () -> leases.saveUnderLease(staleFailure, ordersCreated.version(), first.leaseToken(), now.plusSeconds(4)));
+    }
+
+    @Test
+    void failedCheckoutIsReopenedOnlyBySuccessfulLeaseClaim() {
+        JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
+        JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
+        Instant now = Instant.now();
+        var created = attempts.createOrLoad(checkoutAttempt(
+                "tenant-a", "buyer-a", UUID.randomUUID(), "checkout-lease-retry", now));
+        var failed = created.fail("TEMPORARY", "retry later", now.plusSeconds(1));
+        attempts.save(failed, created.version());
+
+        var retry = leases.claimAttempt("worker-a", "tenant-a", created.id(),
+                now.plusSeconds(2), now.plusSeconds(32), 2).orElseThrow();
+        assertEquals("STARTED", retry.attempt().status().name());
+        assertEquals(failed.version() + 1, retry.attempt().version());
+        assertEquals(1, retry.attemptNumber());
+        assertTrue(leases.release(created.id(), "tenant-a", retry.leaseToken()));
     }
 
     private tech.kayys.numou.commerce.marketplace.domain.CheckoutAttempt checkoutAttempt(

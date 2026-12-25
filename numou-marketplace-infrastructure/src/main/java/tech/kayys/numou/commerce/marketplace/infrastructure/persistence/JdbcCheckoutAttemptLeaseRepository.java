@@ -59,6 +59,91 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
     }
 
     @Override
+    public Optional<Claim> claimAttempt(String workerId, String tenantId, UUID attemptId,
+            Instant now, Instant leaseUntil, int maxAttempts) {
+        if (maxAttempts < 1) throw new IllegalArgumentException("maxAttempts must be positive");
+        String owner = required(workerId);
+        String tenant = required(tenantId);
+        Objects.requireNonNull(attemptId, "attemptId");
+        validateWindow(now, leaseUntil);
+        UUID token = UUID.randomUUID();
+        String sql = """
+                UPDATE marketplace_checkout_attempt
+                SET lease_owner = ?, lease_token = ?, lease_until = ?,
+                    lease_attempt_count = lease_attempt_count + 1,
+                    status = CASE WHEN status = 'FAILED' THEN 'STARTED' ELSE status END,
+                    version = version + CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END,
+                    failure_code = NULL, failure_message = NULL
+                WHERE tenant_id = ? AND id = ?
+                  AND status IN ('STARTED', 'ORDERS_CREATED', 'FAILED')
+                  AND lease_attempt_count < ?
+                  AND (lease_until IS NULL OR lease_until <= ?)
+                RETURNING *
+                """;
+        try (Connection c = dataSource.getConnection(); PreparedStatement s = c.prepareStatement(sql)) {
+            s.setString(1, owner);
+            s.setObject(2, token);
+            s.setTimestamp(3, Timestamp.from(leaseUntil));
+            s.setString(4, tenant);
+            s.setObject(5, attemptId);
+            s.setInt(6, maxAttempts);
+            s.setTimestamp(7, Timestamp.from(now));
+            try (ResultSet r = s.executeQuery()) {
+                if (!r.next()) return Optional.empty();
+                return Optional.of(new Claim(map(r), owner, token, leaseUntil,
+                        r.getInt("lease_attempt_count")));
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("could not claim checkout attempt", e);
+        }
+    }
+
+    @Override
+    public CheckoutAttempt saveUnderLease(CheckoutAttempt attempt, long expectedVersion, UUID leaseToken, Instant now) {
+        Objects.requireNonNull(attempt, "attempt");
+        Objects.requireNonNull(leaseToken, "leaseToken");
+        Objects.requireNonNull(now, "now");
+        if (attempt.version() != expectedVersion + 1)
+            throw new IllegalArgumentException("attempt version must advance exactly once");
+        String allowedPreviousStates = switch (attempt.status()) {
+            case ORDERS_CREATED -> "'STARTED'";
+            case COMPLETED, FAILED -> "'STARTED', 'ORDERS_CREATED'";
+            case STARTED -> "'FAILED'";
+        };
+        String sql = """
+                UPDATE marketplace_checkout_attempt
+                SET status = ?, version = ?, result = ?::jsonb, failure_code = ?, failure_message = ?,
+                    updated_at = ?
+                WHERE tenant_id = ? AND id = ? AND version = ? AND lease_token = ? AND lease_until > ?
+                  AND buyer_party_id = ? AND cart_id = ? AND idempotency_key = ?
+                  AND checkout_plan = ?::jsonb
+                  AND status IN (%s)
+                """.formatted(allowedPreviousStates);
+        try (Connection c = dataSource.getConnection(); PreparedStatement s = c.prepareStatement(sql)) {
+            s.setString(1, attempt.status().name());
+            s.setLong(2, attempt.version());
+            s.setString(3, attempt.resultJson());
+            s.setString(4, attempt.failureCode());
+            s.setString(5, attempt.failureMessage());
+            s.setTimestamp(6, Timestamp.from(attempt.updatedAt()));
+            s.setString(7, attempt.tenantId());
+            s.setObject(8, attempt.id());
+            s.setLong(9, expectedVersion);
+            s.setObject(10, leaseToken);
+            s.setTimestamp(11, Timestamp.from(now));
+            s.setString(12, attempt.buyerPartyId());
+            s.setObject(13, attempt.cartId());
+            s.setString(14, attempt.idempotencyKey());
+            s.setString(15, attempt.checkoutPlanJson());
+            if (s.executeUpdate() != 1)
+                throw new MarketplaceOptimisticLockException("checkout lease was lost or attempt version changed");
+            return attempt;
+        } catch (SQLException e) {
+            throw new IllegalStateException("could not update leased checkout attempt", e);
+        }
+    }
+
+    @Override
     public boolean renew(UUID attemptId, String tenantId, UUID leaseToken, Instant now, Instant leaseUntil) {
         Objects.requireNonNull(attemptId);
         Objects.requireNonNull(leaseToken);

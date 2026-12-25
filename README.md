@@ -63,7 +63,10 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - Attempt updates use compare-and-set on tenant + attempt ID + expected version.
 - V6 adds worker lease owner/token/expiry and bounded lease-attempt counters. `JdbcCheckoutAttemptLeaseRepository` atomically claims due attempts with PostgreSQL `FOR UPDATE SKIP LOCKED`, renews only a still-live matching token, and releases only the lease owned by that token.
 - `MarketplaceCheckoutRecoveryService.recoverOne` claims one abandoned attempt, replays its persisted plan snapshot, validates the complete seller-order set, and persists completion. Failed recovery attempts remain eligible after lease expiry until the configured claim limit; the final failure is recorded as `CHECKOUT_RECOVERY_EXHAUSTED`.
-- The host runtime (or Gamelan scheduler) owns worker scheduling, worker identity, lease duration, and max attempts. Downstream order/reservation/payment adapters must remain idempotent because lease expiry can cause at-least-once replay. Long-running executions need a host heartbeat using the lease repository's `renew` method.
+- The host runtime (or Gamelan scheduler) owns worker scheduling, worker identity, lease duration, heartbeat interval, and max attempts. `CheckoutLeaseHeartbeatRunner` is used by both synchronous checkout and recovery; `ScheduledCheckoutLeaseHeartbeatRunner` provides a `ScheduledExecutorService` adapter while the host owns the executor lifecycle. It interrupts/fails the operation when renewal returns false or throws.
+- Synchronous checkout claims the exact persisted attempt before invoking downstream execution. Failed-attempt retry is performed atomically with lease acquisition, so competing requests cannot both reopen the same failed attempt.
+- Checkout lifecycle writes after claim are fenced by the active lease token (`saveUnderLease`) as well as the aggregate version. A worker that loses its lease cannot mark another worker's attempt failed or completed.
+- Downstream order/reservation/payment adapters must remain idempotent because lease expiry can still cause at-least-once replay.
 
 ## PostgreSQL integration tests
 - Infrastructure integration tests use Testcontainers with PostgreSQL 16 and apply the real Flyway migrations before exercising JDBC adapters.
@@ -72,8 +75,7 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - GitHub Actions runs the Maven reactor on pull requests and pushes to `main`; its Ubuntu runner provides Docker for Testcontainers.
 
 ## Next slices
-1. Integrate checkout-attempt leases into both synchronous checkout requests and scheduled recovery so they share one concurrency boundary.
-2. Add integration tests for competing checkout workers, lease expiry, heartbeat renewal, stale-token rejection, and retry exhaustion.
-3. Add concrete Pricing, Inventory reservation, and authoritative order adapters through public contracts.
+1. Add PostgreSQL integration tests for competing synchronous checkout claims, lease expiry, heartbeat renewal, stale-token fencing, and retry exhaustion.
+2. Add concrete Pricing, Inventory reservation, and authoritative order adapters through public contracts.
 4. Add event contract compatibility tests and subscriber inbox/deduplication where multiple consumers are introduced.
 5. Add versioned REST contracts, taxonomy synchronization, featured collections, and observability.
