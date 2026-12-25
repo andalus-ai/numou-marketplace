@@ -19,6 +19,8 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - MarketplaceCheckoutApplicationService resolves tenant and buyer from trusted context, persists CHECKOUT_PENDING before execution, and resumes pending checkout using stable seller order IDs.
 - CheckoutExecutionPort is an integration boundary. Its adapter must enforce idempotency by tenant + cart, create orders in the authoritative order capability, coordinate downstream inventory/payment workflows, and use an outbox/inbox for reliable recovery.
 - Checkout completion verifies that the adapter returns exactly the planned seller/order pairs; incomplete, duplicate, or unexpected results do not mark the cart completed.
+- `CheckoutAttempt` records the durable request identity, immutable checkout-plan JSON snapshot, lifecycle status, version, result, and failure metadata. `CheckoutAttemptRepository.createOrLoad` makes retries resolve to the same attempt by tenant + cart and tenant + buyer + idempotency key.
+- `JdbcCheckoutAttemptRepository` persists attempts in PostgreSQL with tenant-scoped uniqueness, optimistic version checks, and a recovery index for non-terminal attempts. The caller must replay the stored plan snapshot for an existing attempt rather than rebuilding it from a mutable cart.
 - `MarketplaceOrder` models the seller-scoped commercial order lifecycle (`CREATED` → `SUBMITTED` → seller decision → fulfillment request/completion or cancellation). Mixed-seller lines and mixed currencies are rejected; payment, stock, and shipment states remain externally owned.
 - `MarketplaceOrderApplicationService` derives tenant and actor from the existing `MarketplaceTenantContext` and `MarketplaceActorContext` ports; create/use-case methods no longer accept caller-supplied tenant or actor identifiers.
 - Order creation requires a tenant-scoped idempotency key. A canonical SHA-256 fingerprint binds the key to the buyer, currency, and immutable line snapshot; same-key/same-request retries return the original order, while changed payloads fail with an idempotency conflict.
@@ -54,6 +56,12 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - The projection consumer re-reads source listing/storefront rows (never trusting event payload content), upserts visible listings, and removes rows when a listing is paused/archived or its storefront is not active. Processing is idempotent; use event ID deduplication for any additional external subscribers.
 - The host runtime supplies dispatcher scheduling, database wiring, and any additional event subscribers. Keep the dispatcher and projection consumer in the infrastructure layer.
 
+## Durable checkout attempts
+- V5 creates `marketplace_checkout_attempt`, enforcing one attempt per tenant/cart and one use of an idempotency key per tenant/buyer.
+- Attempt states are `STARTED`, `ORDERS_CREATED`, `COMPLETED`, and `FAILED`; retries retain the same attempt and idempotency identity while incrementing the version.
+- The persisted plan is an immutable JSON snapshot. The repository returns the existing snapshot on duplicate create/load instead of replacing it with newer cart contents.
+- Attempt updates use compare-and-set on tenant + attempt ID + expected version. The recovery index targets unfinished attempts; a worker lease/claim API and service-level orchestration are the next implementation slice.
+
 ## PostgreSQL integration tests
 - Infrastructure integration tests use Testcontainers with PostgreSQL 16 and apply the real Flyway migrations before exercising JDBC adapters.
 - Coverage includes aggregate/outbox atomic commit and rollback, competing outbox workers, expired-lease recovery and stale-token rejection, retry scheduling/attempt counts, tenant isolation, and discovery projection visibility/removal.
@@ -63,5 +71,5 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 ## Next slices
 1. Implement PostgreSQL order persistence with tenant-scoped reads, unique constraints, and atomic compare-and-set transitions; integrate it with the existing cart checkout port.
 2. Add durable checkout saga persistence and concrete pricing/inventory/order adapters.
-3. Add event contract compatibility tests and subscriber inbox/deduplication where multiple consumers are introduced.
-4. Add versioned REST contracts, taxonomy synchronization, featured collections, and observability.
+4. Add event contract compatibility tests and subscriber inbox/deduplication where multiple consumers are introduced.
+5. Add versioned REST contracts, taxonomy synchronization, featured collections, and observability.
