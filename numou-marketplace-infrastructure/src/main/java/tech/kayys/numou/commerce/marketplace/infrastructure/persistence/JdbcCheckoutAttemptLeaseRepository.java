@@ -99,9 +99,10 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
     }
 
     @Override
-    public CheckoutAttempt saveUnderLease(CheckoutAttempt attempt, long expectedVersion, UUID leaseToken) {
+    public CheckoutAttempt saveUnderLease(CheckoutAttempt attempt, long expectedVersion, UUID leaseToken, Instant now) {
         Objects.requireNonNull(attempt, "attempt");
         Objects.requireNonNull(leaseToken, "leaseToken");
+        Objects.requireNonNull(now, "now");
         if (attempt.version() != expectedVersion + 1)
             throw new IllegalArgumentException("attempt version must advance exactly once");
         String allowedPreviousStates = switch (attempt.status()) {
@@ -113,7 +114,7 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
                 UPDATE marketplace_checkout_attempt
                 SET status = ?, version = ?, result = ?::jsonb, failure_code = ?, failure_message = ?,
                     updated_at = ?
-                WHERE tenant_id = ? AND id = ? AND version = ? AND lease_token = ?
+                WHERE tenant_id = ? AND id = ? AND version = ? AND lease_token = ? AND lease_until > ?
                   AND buyer_party_id = ? AND cart_id = ? AND idempotency_key = ?
                   AND checkout_plan = ?::jsonb
                   AND status IN (%s)
@@ -129,10 +130,11 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
             s.setObject(8, attempt.id());
             s.setLong(9, expectedVersion);
             s.setObject(10, leaseToken);
-            s.setString(11, attempt.buyerPartyId());
-            s.setObject(12, attempt.cartId());
-            s.setString(13, attempt.idempotencyKey());
-            s.setString(14, attempt.checkoutPlanJson());
+            s.setTimestamp(11, Timestamp.from(now));
+            s.setString(12, attempt.buyerPartyId());
+            s.setObject(13, attempt.cartId());
+            s.setString(14, attempt.idempotencyKey());
+            s.setString(15, attempt.checkoutPlanJson());
             if (s.executeUpdate() != 1)
                 throw new MarketplaceOptimisticLockException("checkout lease was lost or attempt version changed");
             return attempt;
