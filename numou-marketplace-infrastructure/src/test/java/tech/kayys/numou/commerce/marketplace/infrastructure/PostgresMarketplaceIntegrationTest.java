@@ -211,17 +211,17 @@ class PostgresMarketplaceIntegrationTest {
                 now.plusSeconds(2), now.plusSeconds(32), 3).isEmpty());
 
         var ordersCreated = first.attempt().ordersCreated(now.plusSeconds(3));
-        leases.saveUnderLease(ordersCreated, first.attempt().version(), first.leaseToken());
-        assertTrue(leases.release(created.id(), "tenant-a", first.leaseToken()));
+        leases.saveUnderLease(ordersCreated, first.attempt().version(), first.leaseToken(), now.plusSeconds(4));
+        assertTrue(leases.release(created.id(), "tenant-a", first.leaseToken(), now.plusSeconds(4)));
 
         var second = leases.claimAttempt("worker-b", "tenant-a", created.id(),
                 now.plusSeconds(40), now.plusSeconds(70), 3).orElseThrow();
         var completed = second.attempt().complete("{\\"sellerOrders\\":[]}", now.plusSeconds(41));
-        leases.saveUnderLease(completed, second.attempt().version(), second.leaseToken());
+        leases.saveUnderLease(completed, second.attempt().version(), second.leaseToken(), now.plusSeconds(42));
 
         var staleFailure = ordersCreated.fail("STALE", "old worker", now.plusSeconds(42));
         assertThrows(MarketplaceOptimisticLockException.class,
-                () -> leases.saveUnderLease(staleFailure, ordersCreated.version(), first.leaseToken()));
+                () -> leases.saveUnderLease(staleFailure, ordersCreated.version(), first.leaseToken(), now.plusSeconds(4)));
     }
 
     @Test
