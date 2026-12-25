@@ -60,7 +60,10 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - V5 creates `marketplace_checkout_attempt`, enforcing one attempt per tenant/cart and one use of an idempotency key per tenant/buyer.
 - Attempt states are `STARTED`, `ORDERS_CREATED`, `COMPLETED`, and `FAILED`; retries retain the same attempt and idempotency identity while incrementing the version.
 - The persisted plan is an immutable JSON snapshot. The repository returns the existing snapshot on duplicate create/load instead of replacing it with newer cart contents.
-- Attempt updates use compare-and-set on tenant + attempt ID + expected version. The recovery index targets unfinished attempts; a worker lease/claim API and service-level orchestration are the next implementation slice.
+- Attempt updates use compare-and-set on tenant + attempt ID + expected version.
+- V6 adds worker lease owner/token/expiry and bounded lease-attempt counters. `JdbcCheckoutAttemptLeaseRepository` atomically claims due attempts with PostgreSQL `FOR UPDATE SKIP LOCKED`, renews only a still-live matching token, and releases only the lease owned by that token.
+- `MarketplaceCheckoutRecoveryService.recoverOne` claims one abandoned attempt, replays its persisted plan snapshot, validates the complete seller-order set, and persists completion. Failed recovery attempts remain eligible after lease expiry until the configured claim limit; the final failure is recorded as `CHECKOUT_RECOVERY_EXHAUSTED`.
+- The host runtime (or Gamelan scheduler) owns worker scheduling, worker identity, lease duration, and max attempts. Downstream order/reservation/payment adapters must remain idempotent because lease expiry can cause at-least-once replay. Long-running executions need a host heartbeat using the lease repository's `renew` method.
 
 ## PostgreSQL integration tests
 - Infrastructure integration tests use Testcontainers with PostgreSQL 16 and apply the real Flyway migrations before exercising JDBC adapters.
@@ -69,7 +72,8 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - GitHub Actions runs the Maven reactor on pull requests and pushes to `main`; its Ubuntu runner provides Docker for Testcontainers.
 
 ## Next slices
-1. Implement PostgreSQL order persistence with tenant-scoped reads, unique constraints, and atomic compare-and-set transitions; integrate it with the existing cart checkout port.
-2. Add durable checkout saga persistence and concrete pricing/inventory/order adapters.
+1. Integrate checkout-attempt leases into both synchronous checkout requests and scheduled recovery so they share one concurrency boundary.
+2. Add integration tests for competing checkout workers, lease expiry, heartbeat renewal, stale-token rejection, and retry exhaustion.
+3. Add concrete Pricing, Inventory reservation, and authoritative order adapters through public contracts.
 4. Add event contract compatibility tests and subscriber inbox/deduplication where multiple consumers are introduced.
 5. Add versioned REST contracts, taxonomy synchronization, featured collections, and observability.
