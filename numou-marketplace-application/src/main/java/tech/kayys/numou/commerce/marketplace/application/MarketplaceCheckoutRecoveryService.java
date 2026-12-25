@@ -67,18 +67,18 @@ public final class MarketplaceCheckoutRecoveryService {
 
             if (attempt.status() == CheckoutAttemptStatus.STARTED) {
                 CheckoutAttempt ordersCreated = attempt.ordersCreated(laterThan(attempt.updatedAt()));
-                attempt = attempts.save(ordersCreated, attempt.version());
+                attempt = leases.saveUnderLease(ordersCreated, attempt.version(), claim.leaseToken());
             }
             CheckoutAttempt completed = attempt.complete(
                     requiredJson(codec.encodeResult(result)), laterThan(attempt.updatedAt()));
-            attempts.save(completed, attempt.version());
+            leases.saveUnderLease(completed, attempt.version(), claim.leaseToken());
             return true;
         } catch (RuntimeException failure) {
             if (claim.attemptNumber() >= maxAttempts) {
                 try {
                     CheckoutAttempt failed = attempt.fail("CHECKOUT_RECOVERY_EXHAUSTED",
                             safeMessage(failure), laterThan(attempt.updatedAt()));
-                    attempts.save(failed, attempt.version());
+                    leases.saveUnderLease(failed, attempt.version(), claim.leaseToken());
                 } catch (RuntimeException persistenceFailure) {
                     failure.addSuppressed(persistenceFailure);
                 }
