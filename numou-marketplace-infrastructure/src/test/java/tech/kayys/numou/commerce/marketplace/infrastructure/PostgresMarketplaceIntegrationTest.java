@@ -9,6 +9,7 @@ import org.postgresql.ds.PGSimpleDataSource;
 
 import tech.kayys.numou.commerce.marketplace.infrastructure.outbox.*;
 import tech.kayys.numou.commerce.marketplace.infrastructure.discovery.JdbcMarketplaceDiscoveryProjectionConsumer;
+import tech.kayys.numou.commerce.marketplace.infrastructure.persistence.*;
 
 import javax.sql.DataSource;
 import java.sql.*;
