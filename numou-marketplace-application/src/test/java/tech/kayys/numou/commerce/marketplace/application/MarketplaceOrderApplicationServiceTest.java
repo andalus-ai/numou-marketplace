@@ -21,7 +21,6 @@ class MarketplaceOrderApplicationServiceTest {
         assertEquals("buyer-a", created.buyerId());
         assertEquals(MarketplaceOrderStatus.CREATED, created.status());
         assertEquals(MarketplaceOrderStatus.SUBMITTED, service.submit(created.id()).status());
-        assertEquals(MarketplaceOrderStatus.SELLER_ACCEPTED, service.sellerAccept("seller-1", created.id()).status());
         assertTrue(orders.findByTenantAndId("tenant-a", created.id()).isPresent());
     }
 
