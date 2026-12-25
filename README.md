@@ -20,14 +20,17 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - CheckoutExecutionPort is an integration boundary. Its adapter must enforce idempotency by tenant + cart, create orders in the authoritative order capability, coordinate downstream inventory/payment workflows, and use an outbox/inbox for reliable recovery.
 - Checkout completion verifies that the adapter returns exactly the planned seller/order pairs; incomplete, duplicate, or unexpected results do not mark the cart completed.
 - `MarketplaceOrder` models the seller-scoped commercial order lifecycle (`CREATED` → `SUBMITTED` → seller decision → fulfillment request/completion or cancellation). Mixed-seller lines and mixed currencies are rejected; payment, stock, and shipment states remain externally owned.
-- `MarketplaceOrderApplicationService` exposes buyer/seller/fulfillment-operator use cases behind tenant-scoped repository and authorization ports.
+- `MarketplaceOrderApplicationService` derives tenant and actor from the existing `MarketplaceTenantContext` and `MarketplaceActorContext` ports; create/use-case methods no longer accept caller-supplied tenant or actor identifiers.
+- Order creation requires a tenant-scoped idempotency key. A canonical SHA-256 fingerprint binds the key to the buyer, currency, and immutable line snapshot; same-key/same-request retries return the original order, while changed payloads fail with an idempotency conflict.
+- `JdbcMarketplaceOrderRepository` claims the idempotency key and inserts the order header and lines in one database transaction. PostgreSQL uniqueness and `ON CONFLICT` serialize concurrent claims.
 - `JdbcMarketplaceOrderRepository` persists order headers and immutable line snapshots in one transaction. Reads always include tenant + order predicates; lifecycle writes use a database compare-and-set on tenant + order + expected status.
-- V3 creates seller-scoped order tables and indexes. A composite tenant/order/seller foreign key prevents a line from being persisted under a different seller than its order. Order lines are immutable after creation.
+- V3 creates seller-scoped order tables and indexes.
+- V4 adds tenant-scoped idempotency claims with unique key and order constraints, linked to the persisted order by a tenant-aware foreign key. A composite tenant/order/seller foreign key prevents a line from being persisted under a different seller than its order. Order lines are immutable after creation.
 
 ## Required adapter guarantees
 1. Enforce tenant predicates and optimistic locking on aggregate writes.
 2. Validate listing publication, price quote freshness, currency/region rules, and inventory availability at checkout; never trust cart or search snapshots as authoritative.
-3. Execute checkout idempotently by tenant + cart. A retry must return the same seller orders, not duplicate them.
+3. Execute checkout idempotently by tenant + cart, using the order-level idempotency boundary for each deterministic seller order. A retry must return the same seller orders, not duplicate them.
 4. Do not capture payment or commit inventory before relevant reservation/authorization steps succeed.
 5. Keep each seller order independently fulfillable, cancellable, refundable, and reconcilable.
 6. Enforce tenant-scoped unique storefront slugs and one storefront per seller/tenant with database constraints, not only application checks.
