@@ -52,12 +52,13 @@ public final class MarketplaceCheckoutRecoveryService {
         if (optional.isEmpty()) return false;
         CheckoutAttemptLeaseRepository.Claim claim = optional.get();
         CheckoutAttempt attempt = claim.attempt();
-        final CheckoutAttempt claimedAttempt = attempt;
+        // Keep the claimed snapshot effectively final for the heartbeat-wrapped operation.
+        CheckoutAttempt claimedAttempt = attempt;
         try {
             CheckoutPlan plan = Objects.requireNonNull(codec.decodePlan(claimedAttempt.checkoutPlanJson()));
             Callable<CheckoutExecutionResult> operation = () -> {
                 CheckoutExecutionResult result = execution.execute(
-                        claimedAttempt.tenantId(), claimedAttempt.buyerPartyId(), plan);
+                        claimedAttempt.tenantId(), claimedAttempt.buyerPartyId(), plan, claimedAttempt.id());
                 validateResult(plan, result);
                 return result;
             };

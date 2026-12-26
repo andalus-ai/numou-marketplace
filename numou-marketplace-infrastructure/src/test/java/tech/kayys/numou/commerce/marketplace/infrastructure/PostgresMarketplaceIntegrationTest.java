@@ -32,7 +32,7 @@ class PostgresMarketplaceIntegrationTest {
     private JdbcMarketplaceTransaction transactions;
 
     @BeforeAll
-    void migrateSchema() {
+    void migrateSchema() throws Exception {
         PGSimpleDataSource source = new PGSimpleDataSource();
         source.setURL(POSTGRES.getJdbcUrl());
         source.setUser(POSTGRES.getUsername());
@@ -159,7 +159,7 @@ class PostgresMarketplaceIntegrationTest {
 
 
     @Test
-    void checkoutAttemptCreationIsIdempotentAndTenantScoped() {
+    void checkoutAttemptCreationIsIdempotentAndTenantScoped() throws Exception {
         JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
         Instant now = Instant.now();
         UUID cartId = UUID.randomUUID();
@@ -179,7 +179,7 @@ class PostgresMarketplaceIntegrationTest {
     }
 
     @Test
-    void checkoutAttemptUsesOptimisticVersionAndPersistsProgress() {
+    void checkoutAttemptUsesOptimisticVersionAndPersistsProgress() throws Exception {
         JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
         Instant now = Instant.now();
         var created = attempts.createOrLoad(checkoutAttempt(
@@ -198,7 +198,7 @@ class PostgresMarketplaceIntegrationTest {
 
 
     @Test
-    void checkoutLeaseSerializesWorkersAndFencesStaleLifecycleWrites() {
+    void checkoutLeaseSerializesWorkersAndFencesStaleLifecycleWrites() throws Exception {
         JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
         JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
         Instant now = Instant.now();
@@ -225,7 +225,7 @@ class PostgresMarketplaceIntegrationTest {
     }
 
     @Test
-    void failedCheckoutIsReopenedOnlyBySuccessfulLeaseClaim() {
+    void failedCheckoutIsReopenedOnlyBySuccessfulLeaseClaim() throws Exception {
         JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
         JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
         Instant now = Instant.now();
@@ -240,6 +240,80 @@ class PostgresMarketplaceIntegrationTest {
         assertEquals(failed.version() + 1, retry.attempt().version());
         assertEquals(1, retry.attemptNumber());
         assertTrue(leases.release(created.id(), "tenant-a", retry.leaseToken()));
+    }
+
+
+
+    @Test
+    void heartbeatRenewalKeepsLeaseExclusiveUntilTheExtendedDeadline() throws Exception {
+        JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
+        JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
+        Instant now = Instant.now();
+        var created = attempts.createOrLoad(checkoutAttempt(
+                "tenant-a", "buyer-a", UUID.randomUUID(), "checkout-heartbeat", now));
+
+        Instant firstExpiry = now.plusSeconds(10);
+        var first = leases.claimAttempt("worker-a", "tenant-a", created.id(),
+                now, firstExpiry, 3).orElseThrow();
+        assertTrue(leases.renew(created.id(), "tenant-a", first.leaseToken(),
+                now.plusSeconds(5), now.plusSeconds(20)));
+        assertFalse(leases.renew(created.id(), "tenant-a", UUID.randomUUID(),
+                now.plusSeconds(6), now.plusSeconds(30)));
+        assertTrue(leases.claimAttempt("worker-b", "tenant-a", created.id(),
+                now.plusSeconds(11), now.plusSeconds(31), 3).isEmpty());
+
+        var reclaimed = leases.claimAttempt("worker-b", "tenant-a", created.id(),
+                now.plusSeconds(21), now.plusSeconds(51), 3).orElseThrow();
+        assertNotEquals(first.leaseToken(), reclaimed.leaseToken());
+        assertEquals(2, reclaimed.attemptNumber());
+    }
+
+    @Test
+    void expiredWorkerCannotPersistProgressBeforeOrAfterLeaseReclaim() throws Exception {
+        JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
+        JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
+        Instant now = Instant.now();
+        var created = attempts.createOrLoad(checkoutAttempt(
+                "tenant-a", "buyer-a", UUID.randomUUID(), "checkout-expired-worker", now));
+        var first = leases.claimAttempt("worker-a", "tenant-a", created.id(),
+                now, now.plusSeconds(10), 3).orElseThrow();
+        var staleProgress = first.attempt().ordersCreated(now.plusSeconds(1));
+
+        assertThrows(MarketplaceOptimisticLockException.class,
+                () -> leases.saveUnderLease(staleProgress, first.attempt().version(),
+                        first.leaseToken(), now.plusSeconds(11)));
+
+        var second = leases.claimAttempt("worker-b", "tenant-a", created.id(),
+                now.plusSeconds(11), now.plusSeconds(31), 3).orElseThrow();
+        assertNotEquals(first.leaseToken(), second.leaseToken());
+        assertThrows(MarketplaceOptimisticLockException.class,
+                () -> leases.saveUnderLease(staleProgress, first.attempt().version(),
+                        first.leaseToken(), now.plusSeconds(12)));
+        assertTrue(leases.release(created.id(), "tenant-a", second.leaseToken()));
+    }
+
+    @Test
+    void recoveryClaimHonorsAttemptLimitAndDoesNotClaimAfterExhaustion() throws Exception {
+        JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
+        JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
+        Instant now = Instant.now();
+        var created = attempts.createOrLoad(checkoutAttempt(
+                "tenant-a", "buyer-a", UUID.randomUUID(), "checkout-exhausted", now));
+
+        var first = leases.claimAttempt("worker-a", "tenant-a", created.id(),
+                now, now.plusSeconds(10), 2).orElseThrow();
+        assertEquals(1, first.attemptNumber());
+        assertTrue(leases.release(created.id(), "tenant-a", first.leaseToken()));
+
+        var second = leases.claimAttempt("worker-b", "tenant-a", created.id(),
+                now.plusSeconds(11), now.plusSeconds(21), 2).orElseThrow();
+        assertEquals(2, second.attemptNumber());
+        assertTrue(leases.release(created.id(), "tenant-a", second.leaseToken()));
+
+        assertTrue(leases.claimAttempt("worker-c", "tenant-a", created.id(),
+                now.plusSeconds(22), now.plusSeconds(32), 2).isEmpty());
+        assertTrue(leases.claimNext("worker-c", now.plusSeconds(22),
+                now.plusSeconds(32), 2).isEmpty());
     }
 
     private tech.kayys.numou.commerce.marketplace.domain.CheckoutAttempt checkoutAttempt(
