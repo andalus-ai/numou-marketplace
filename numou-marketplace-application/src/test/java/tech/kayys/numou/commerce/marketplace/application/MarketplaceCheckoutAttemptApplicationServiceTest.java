@@ -40,6 +40,7 @@ class MarketplaceCheckoutAttemptApplicationServiceTest {
     void completedAttemptReplaysStoredResultWithoutClaimingOrExecutingAgain() {
         Fixture f = new Fixture();
         CheckoutPlan rebuilt = plan(f.cartId, "seller-changed");
+        f.codec.plans.put("{\"plan\":\"accepted\"}", plan(f.cartId, "seller-original"));
         CheckoutExecutionResult stored = result("seller-original", UUID.randomUUID(), "order-original");
         f.codec.results.put("{\"result\":\"accepted\"}", stored);
         f.repository.put(attempt(f.cartId, "checkout-key", "{\"plan\":\"accepted\"}",
