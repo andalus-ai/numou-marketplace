@@ -99,6 +99,58 @@ class MarketplaceCheckoutExecutionCoordinatorTest {
     }
 
     @Test
+    void retriesPartialSellerOrderCreationWithStableOrderAndReservationReferences() {
+        UUID listingA = UUID.randomUUID();
+        UUID listingB = UUID.randomUUID();
+        CheckoutPlan plan = plan(listingA, listingB);
+        List<CheckoutSellerOrderPort.SellerOrderCommand> commands = new ArrayList<>();
+        java.util.Map<String, CheckoutExecutionResult.SellerOrderReference> persisted = new java.util.HashMap<>();
+        int[] sellerBCalls = {0};
+
+        CheckoutPricingPort pricing = (tenant, buyer, cart, lines) ->
+                new CheckoutPricingPort.CheckoutPriceQuote("quote-batch", "IDR",
+                        NOW.plusSeconds(60), List.of(
+                        priced(listingA, "seller-a", "quote-a", 1),
+                        priced(listingB, "seller-b", "quote-b", 2)));
+        CheckoutInventoryReservationPort inventory = request ->
+                new CheckoutInventoryReservationPort.Reservation(
+                        "reservation-" + request.sellerPartyId(), "RESERVED", NOW.plusSeconds(300));
+        CheckoutSellerOrderPort orders = command -> {
+            commands.add(command);
+            CheckoutExecutionResult.SellerOrderReference existing = persisted.get(command.idempotencyKey());
+            if (existing != null) return existing;
+            if ("seller-b".equals(command.sellerPartyId()) && sellerBCalls[0]++ == 0)
+                throw new IllegalStateException("temporary Order capability failure");
+            CheckoutExecutionResult.SellerOrderReference created =
+                    new CheckoutExecutionResult.SellerOrderReference(command.sellerOrderId(),
+                            command.sellerPartyId(), "external-" + command.sellerPartyId());
+            persisted.put(command.idempotencyKey(), created);
+            return created;
+        };
+        MarketplaceCheckoutExecutionCoordinator coordinator = new MarketplaceCheckoutExecutionCoordinator(
+                pricing, inventory, orders, Clock.fixed(NOW, ZoneOffset.UTC));
+
+        assertThrows(IllegalStateException.class,
+                () -> coordinator.execute("tenant-a", "buyer-a", plan));
+        assertEquals(1, persisted.size(), "seller A's authoritative order must survive the partial failure");
+
+        CheckoutExecutionResult retried = coordinator.execute("tenant-a", "buyer-a", plan);
+
+        assertEquals(2, retried.sellerOrders().size());
+        assertEquals(3, commands.size(), "retry retrieves seller A and creates/retrieves seller B");
+        CheckoutSellerOrderPort.SellerOrderCommand firstA = commands.get(0);
+        CheckoutSellerOrderPort.SellerOrderCommand retryA = commands.get(2);
+        assertEquals(firstA.idempotencyKey(), retryA.idempotencyKey());
+        assertEquals(firstA.sellerOrderId(), retryA.sellerOrderId());
+        assertEquals(firstA.inventoryReservationId(), retryA.inventoryReservationId());
+        assertEquals(firstA.pricingQuoteId(), retryA.pricingQuoteId());
+        assertEquals(firstA.lines(), retryA.lines());
+        assertEquals("quote-batch", retryA.pricingQuoteId());
+        assertEquals("reservation-seller-a", retryA.inventoryReservationId());
+        assertEquals(2, persisted.size(), "same idempotency key must not create a duplicate seller A order");
+    }
+
+    @Test
     void rejectsChangedQuoteBeforeReservingInventory() {
         UUID listing = UUID.randomUUID();
         CheckoutPlan plan = plan(listing, null);
