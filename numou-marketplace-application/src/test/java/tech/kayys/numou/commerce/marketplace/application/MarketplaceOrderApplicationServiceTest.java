@@ -86,6 +86,37 @@ class MarketplaceOrderApplicationServiceTest {
         assertTrue(orders.data.isEmpty());
     }
 
+    @Test void checkoutAdapterUsesPlannedOrderIdAndPersistsPreparationReferences() {
+        InMemoryOrders orders = new InMemoryOrders();
+        MarketplaceOrderApplicationService service = service(orders, new AllowAll(), "tenant-a", "buyer-a");
+        MarketplaceCheckoutSellerOrderAdapter adapter = new MarketplaceCheckoutSellerOrderAdapter(service);
+        UUID plannedId = UUID.fromString("00000000-0000-0000-0000-000000000123");
+        CheckoutSellerOrderPort.SellerOrderCommand command = new CheckoutSellerOrderPort.SellerOrderCommand(
+                "tenant-a", "buyer-a", UUID.fromString("00000000-0000-0000-0000-000000000456"),
+                plannedId, "seller-1", "tenant-a:cart:seller-order", "reservation-123", "quote-123",
+                "IDR", List.of(line()));
+
+        CheckoutExecutionResult.SellerOrderReference first = adapter.createOrGet(command);
+        CheckoutExecutionResult.SellerOrderReference retry = adapter.createOrGet(command);
+        MarketplaceOrder persisted = orders.findByTenantAndId("tenant-a", plannedId).orElseThrow();
+
+        assertEquals(plannedId, first.orderId());
+        assertEquals(first, retry);
+        assertEquals("reservation-123", persisted.inventoryReservationId());
+        assertEquals("quote-123", persisted.pricingQuoteId());
+    }
+
+    @Test void checkoutAdapterRejectsCommandOutsideTrustedContext() {
+        InMemoryOrders orders = new InMemoryOrders();
+        MarketplaceCheckoutSellerOrderAdapter adapter = new MarketplaceCheckoutSellerOrderAdapter(
+                service(orders, new AllowAll(), "tenant-a", "buyer-a"));
+        CheckoutSellerOrderPort.SellerOrderCommand command = new CheckoutSellerOrderPort.SellerOrderCommand(
+                "tenant-b", "buyer-a", UUID.randomUUID(), UUID.randomUUID(), "seller-1", "key",
+                "reservation-1", "quote-1", "IDR", List.of(line()));
+        assertThrows(SecurityException.class, () -> adapter.createOrGet(command));
+        assertTrue(orders.data.isEmpty());
+    }
+
     private static MarketplaceOrderApplicationService service(InMemoryOrders orders,
             MarketplaceOrderAuthorization auth, String tenant, String actor) {
         return new MarketplaceOrderApplicationService(orders, auth, () -> tenant, () -> actor,
