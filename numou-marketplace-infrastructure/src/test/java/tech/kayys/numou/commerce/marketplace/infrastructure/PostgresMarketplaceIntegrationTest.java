@@ -32,7 +32,7 @@ class PostgresMarketplaceIntegrationTest {
     private JdbcMarketplaceTransaction transactions;
 
     @BeforeAll
-    void migrateSchema() {
+    void migrateSchema() throws Exception {
         PGSimpleDataSource source = new PGSimpleDataSource();
         source.setURL(POSTGRES.getJdbcUrl());
         source.setUser(POSTGRES.getUsername());
@@ -159,7 +159,7 @@ class PostgresMarketplaceIntegrationTest {
 
 
     @Test
-    void checkoutAttemptCreationIsIdempotentAndTenantScoped() {
+    void checkoutAttemptCreationIsIdempotentAndTenantScoped() throws Exception {
         JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
         Instant now = Instant.now();
         UUID cartId = UUID.randomUUID();
@@ -179,7 +179,7 @@ class PostgresMarketplaceIntegrationTest {
     }
 
     @Test
-    void checkoutAttemptUsesOptimisticVersionAndPersistsProgress() {
+    void checkoutAttemptUsesOptimisticVersionAndPersistsProgress() throws Exception {
         JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
         Instant now = Instant.now();
         var created = attempts.createOrLoad(checkoutAttempt(
@@ -198,7 +198,7 @@ class PostgresMarketplaceIntegrationTest {
 
 
     @Test
-    void checkoutLeaseSerializesWorkersAndFencesStaleLifecycleWrites() {
+    void checkoutLeaseSerializesWorkersAndFencesStaleLifecycleWrites() throws Exception {
         JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
         JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
         Instant now = Instant.now();
@@ -225,7 +225,7 @@ class PostgresMarketplaceIntegrationTest {
     }
 
     @Test
-    void failedCheckoutIsReopenedOnlyBySuccessfulLeaseClaim() {
+    void failedCheckoutIsReopenedOnlyBySuccessfulLeaseClaim() throws Exception {
         JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
         JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
         Instant now = Instant.now();
@@ -245,7 +245,7 @@ class PostgresMarketplaceIntegrationTest {
 
 
     @Test
-    void heartbeatRenewalKeepsLeaseExclusiveUntilTheExtendedDeadline() {
+    void heartbeatRenewalKeepsLeaseExclusiveUntilTheExtendedDeadline() throws Exception {
         JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
         JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
         Instant now = Instant.now();
@@ -269,7 +269,7 @@ class PostgresMarketplaceIntegrationTest {
     }
 
     @Test
-    void expiredWorkerCannotPersistProgressBeforeOrAfterLeaseReclaim() {
+    void expiredWorkerCannotPersistProgressBeforeOrAfterLeaseReclaim() throws Exception {
         JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
         JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
         Instant now = Instant.now();
@@ -293,7 +293,7 @@ class PostgresMarketplaceIntegrationTest {
     }
 
     @Test
-    void recoveryClaimHonorsAttemptLimitAndDoesNotClaimAfterExhaustion() {
+    void recoveryClaimHonorsAttemptLimitAndDoesNotClaimAfterExhaustion() throws Exception {
         JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
         JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
         Instant now = Instant.now();
