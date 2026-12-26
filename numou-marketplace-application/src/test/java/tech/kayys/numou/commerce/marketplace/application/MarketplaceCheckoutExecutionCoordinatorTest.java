@@ -137,7 +137,7 @@ class MarketplaceCheckoutExecutionCoordinatorTest {
         CheckoutExecutionResult retried = coordinator.execute("tenant-a", "buyer-a", plan);
 
         assertEquals(2, retried.sellerOrders().size());
-        assertEquals(3, commands.size(), "retry retrieves seller A and creates/retrieves seller B");
+        assertEquals(4, commands.size(), "both seller commands are attempted on the first run and retried with stable idempotency keys");
         CheckoutSellerOrderPort.SellerOrderCommand firstA = commands.get(0);
         CheckoutSellerOrderPort.SellerOrderCommand retryA = commands.get(2);
         assertEquals(firstA.idempotencyKey(), retryA.idempotencyKey());
