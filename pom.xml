@@ -16,6 +16,7 @@
     <module>numou-marketplace-domain</module>
     <module>numou-marketplace-application</module>
     <module>numou-marketplace-infrastructure</module>
+    <module>numou-marketplace-contract-tests</module>
   </modules>
   <dependencyManagement>
     <dependencies>
