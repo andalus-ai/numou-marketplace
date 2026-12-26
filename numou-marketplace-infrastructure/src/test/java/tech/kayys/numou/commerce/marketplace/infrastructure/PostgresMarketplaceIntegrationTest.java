@@ -286,10 +286,82 @@ class PostgresMarketplaceIntegrationTest {
         var second = leases.claimAttempt("worker-b", "tenant-a", created.id(),
                 now.plusSeconds(11), now.plusSeconds(31), 3).orElseThrow();
         assertNotEquals(first.leaseToken(), second.leaseToken());
+        assertFalse(leases.release(created.id(), "tenant-a", first.leaseToken()),
+                "a stale worker must not release the reclaimed worker's lease");
         assertThrows(MarketplaceOptimisticLockException.class,
                 () -> leases.saveUnderLease(staleProgress, first.attempt().version(),
                         first.leaseToken(), now.plusSeconds(12)));
         assertTrue(leases.release(created.id(), "tenant-a", second.leaseToken()));
+    }
+
+
+    @Test
+    void concurrentSynchronousClaimsAllowExactlyOneWorker() throws Exception {
+        JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
+        JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
+        Instant now = Instant.now();
+        var created = attempts.createOrLoad(checkoutAttempt(
+                "tenant-a", "buyer-a", UUID.randomUUID(), "checkout-concurrent-claim", now));
+
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Callable<Optional<CheckoutAttemptLeaseRepository.Claim>> claim = () -> {
+                ready.countDown();
+                assertTrue(start.await(5, TimeUnit.SECONDS));
+                return leases.claimAttempt(Thread.currentThread().getName(), "tenant-a", created.id(),
+                        now.plusSeconds(1), now.plusSeconds(31), 3);
+            };
+            Future<Optional<CheckoutAttemptLeaseRepository.Claim>> first = workers.submit(claim);
+            Future<Optional<CheckoutAttemptLeaseRepository.Claim>> second = workers.submit(claim);
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+
+            var a = first.get(10, TimeUnit.SECONDS);
+            var b = second.get(10, TimeUnit.SECONDS);
+            assertEquals(1, (a.isPresent() ? 1 : 0) + (b.isPresent() ? 1 : 0));
+            var winner = a.orElseGet(b::orElseThrow);
+            assertTrue(leases.release(created.id(), "tenant-a", winner.leaseToken()));
+        } finally {
+            workers.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentRecoveryWorkersClaimDistinctAttemptsWithoutOverlap() throws Exception {
+        JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
+        JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
+        Instant now = Instant.now();
+        attempts.createOrLoad(checkoutAttempt("tenant-a", "buyer-a", UUID.randomUUID(),
+                "checkout-recovery-a", now));
+        attempts.createOrLoad(checkoutAttempt("tenant-a", "buyer-a", UUID.randomUUID(),
+                "checkout-recovery-b", now.plusMillis(1)));
+
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Callable<Optional<CheckoutAttemptLeaseRepository.Claim>> claim = () -> {
+                ready.countDown();
+                assertTrue(start.await(5, TimeUnit.SECONDS));
+                return leases.claimNext(Thread.currentThread().getName(),
+                        now.plusSeconds(1), now.plusSeconds(31), 3);
+            };
+            Future<Optional<CheckoutAttemptLeaseRepository.Claim>> first = workers.submit(claim);
+            Future<Optional<CheckoutAttemptLeaseRepository.Claim>> second = workers.submit(claim);
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+
+            var a = first.get(10, TimeUnit.SECONDS).orElseThrow();
+            var b = second.get(10, TimeUnit.SECONDS).orElseThrow();
+            assertNotEquals(a.attempt().id(), b.attempt().id());
+            assertNotEquals(a.leaseToken(), b.leaseToken());
+            assertTrue(leases.release(a.attempt().id(), a.attempt().tenantId(), a.leaseToken()));
+            assertTrue(leases.release(b.attempt().id(), b.attempt().tenantId(), b.leaseToken()));
+        } finally {
+            workers.shutdownNow();
+        }
     }
 
     @Test
