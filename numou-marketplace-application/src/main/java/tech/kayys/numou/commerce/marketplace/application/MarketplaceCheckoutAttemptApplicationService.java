@@ -85,7 +85,7 @@ public final class MarketplaceCheckoutAttemptApplicationService {
             CheckoutPlan persistedPlan = Objects.requireNonNull(
                     codec.decodePlan(claim.attempt().checkoutPlanJson()), "decoded checkout plan");
             Callable<CheckoutExecutionResult> operation = () -> {
-                CheckoutExecutionResult result = execution.execute(tenantId, buyerId, persistedPlan);
+                CheckoutExecutionResult result = execution.execute(tenantId, buyerId, persistedPlan, claim.attempt().id());
                 validateResult(persistedPlan, result);
                 return result;
             };
