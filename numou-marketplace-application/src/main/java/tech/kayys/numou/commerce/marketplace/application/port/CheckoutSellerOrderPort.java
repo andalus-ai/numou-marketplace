@@ -4,7 +4,13 @@ import tech.kayys.numou.commerce.marketplace.domain.MarketplaceOrderLine;
 import java.util.List;
 import java.util.UUID;
 
-/** Authoritative seller-order creation boundary; implementation must be idempotent. */
+/**
+ * Authoritative seller-order creation boundary. Implementations must enforce idempotency
+ * within tenant scope: identical tenant + key + immutable command returns the original
+ * seller order, while a changed command under the same key is rejected. Persist the key,
+ * request fingerprint, seller order, reservation reference, pricing quote reference, and
+ * priced line snapshot atomically (or provide an equivalent durable recovery boundary).
+ */
 public interface CheckoutSellerOrderPort {
     CheckoutExecutionResult.SellerOrderReference createOrGet(SellerOrderCommand command);
 

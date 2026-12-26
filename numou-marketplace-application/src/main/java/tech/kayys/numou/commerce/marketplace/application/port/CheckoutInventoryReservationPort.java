@@ -4,7 +4,13 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** Inventory owns availability and reservation state; Marketplace retains only reservation references. */
+/**
+ * Inventory owns availability and reservation state; Marketplace retains only reservation
+ * references. Implementations must enforce idempotency within tenant scope: the same
+ * tenant + idempotency key + canonical request returns the original reservation, while
+ * reuse of that key with a different request is rejected. Persist the key and request
+ * fingerprint atomically with the reservation so retries after process failure are safe.
+ */
 public interface CheckoutInventoryReservationPort {
     Reservation reserve(ReservationRequest request);
 

@@ -86,6 +86,14 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - `MarketplaceCheckoutExecutionCoordinator` sequences Pricing validation, all seller reservations, then seller-order creation. It deliberately does not capture payment or release reservations after ambiguous partial failures.
 - Host adapters must implement transactional outbox/inbox or equivalent durable delivery, propagate tenant context, and make repeated calls with identical keys return the original result.
 
+## Reusable adapter contract tests
+- `numou-marketplace-contract-tests` publishes abstract JUnit 5 contract suites as a Maven test-jar; host adapters can consume it with `type=test-jar`, `classifier=tests`, and test scope without adding runtime coupling.
+- Extend `CheckoutPricingContract` against the real Pricing adapter to verify complete, valid quote responses and exact requested-line identity.
+- Extend `CheckoutInventoryReservationContract` against the real Inventory adapter to verify same-key replay returns the original reservation and changed-payload key reuse conflicts.
+- Extend `CheckoutSellerOrderContract` against the real Order adapter to verify same-key replay returns the original seller order and changed-payload key reuse conflicts.
+- These suites are adapter-owned tests, not fake implementations. Run them with isolated real persistence (prefer PostgreSQL/Testcontainers where applicable), then add concurrency, transaction rollback, tenant isolation, expiry, and crash-recovery tests specific to each adapter.
+- The contract test module is test-only and does not become a runtime dependency of Marketplace.
+
 ## PostgreSQL integration tests
 - Infrastructure integration tests use Testcontainers with PostgreSQL 16 and apply the real Flyway migrations before exercising JDBC adapters.
 - Coverage includes aggregate/outbox atomic commit and rollback, competing outbox workers, expired-lease recovery and stale-token rejection, retry scheduling/attempt counts, tenant isolation, and discovery projection visibility/removal.
