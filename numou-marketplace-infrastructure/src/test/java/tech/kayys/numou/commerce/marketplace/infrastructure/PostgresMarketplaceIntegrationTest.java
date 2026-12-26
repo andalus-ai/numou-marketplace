@@ -8,6 +8,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.postgresql.ds.PGSimpleDataSource;
 
 import tech.kayys.numou.commerce.marketplace.infrastructure.outbox.*;
+import tech.kayys.numou.commerce.marketplace.application.port.CheckoutAttemptLeaseRepository;
 import tech.kayys.numou.commerce.marketplace.infrastructure.discovery.JdbcMarketplaceDiscoveryProjectionConsumer;
 import tech.kayys.numou.commerce.marketplace.infrastructure.persistence.*;
 
