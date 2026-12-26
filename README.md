@@ -101,7 +101,7 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 
 ## PostgreSQL integration tests
 - Infrastructure integration tests use Testcontainers with PostgreSQL 16 and apply the real Flyway migrations before exercising JDBC adapters.
-- Coverage includes aggregate/outbox atomic commit and rollback, competing outbox workers, expired-lease recovery and stale-token rejection, retry scheduling/attempt counts, tenant isolation, and discovery projection visibility/removal.
+- Coverage includes aggregate/outbox atomic commit and rollback, competing outbox workers, expired-lease recovery and stale-token rejection, retry scheduling/attempt counts, tenant isolation, and discovery projection visibility/removal. Checkout lease tests additionally exercise simultaneous synchronous claims (exactly one winner), concurrent recovery workers claiming distinct attempts, heartbeat extension, expiry/reclaim, stale-token write/release fencing, and retry exhaustion.
 - Run with `mvn --batch-mode -pl numou-marketplace-infrastructure -am verify`. Docker is required; the Testcontainers suite is configured to skip when Docker is unavailable.
 - GitHub Actions runs the Maven reactor on pull requests and pushes to `main`; its Ubuntu runner provides Docker for Testcontainers.
 
