@@ -41,7 +41,7 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - `PricingQuoteValidationPort` is an anti-corruption boundary to Numou Pricing. Checkout validates each quote against trusted tenant, buyer, seller, offering, quantity, and checkout time; the response must match the request and remain valid. Marketplace stores quote identity/version/expiry references only and never calculates or persists authoritative monetary values.
 - `InventoryReservationPort` delegates stock reservation and release to Numou Inventory. Reservations are seller-scoped and use a deterministic idempotency key derived from the durable checkout-attempt ID and seller ID, so retries must return the original reservation rather than allocate duplicate stock.
 - `MarketplaceCheckoutPreparationService` validates all quotes before requesting any reservation, then reserves inventory once per seller order. If a later reservation fails, it releases earlier reservations in reverse order; compensation failures are attached to the original failure for recovery/diagnostics.
-- The preparation result contains only external quote and reservation references. Production checkout execution adapters must persist/reconcile these references with the durable checkout attempt or their own transactional workflow, and must release reservations if downstream order creation cannot proceed. Because process failure can interrupt compensation, Inventory adapters must support idempotent reserve/release and lookup/reconciliation by idempotency key.
+- The preparation result contains only external quote and reservation references. `CheckoutExecutionResult` now carries these references alongside seller-order references; the host's versioned `CheckoutSnapshotCodec.encodeResult/decodeResult` must serialize and restore the preparation payload in the durable result JSON. This makes completed-attempt replay return the same references. Production adapters must still reconcile by the stable attempt ID after a crash before result persistence, and release reservations if downstream order creation cannot proceed. Because process failure can interrupt compensation, Inventory adapters must support idempotent reserve/release and lookup/reconciliation by idempotency key.
 - Pricing and Inventory remain authoritative for quote validity, price, stock, reservation status, and expiry. Marketplace must not create a shadow price calculator, stock balance, or reservation ledger.
 
 ## PostgreSQL infrastructure
@@ -82,7 +82,7 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - GitHub Actions runs the Maven reactor on pull requests and pushes to `main`; its Ubuntu runner provides Docker for Testcontainers.
 
 ## Next slices
-1. Add a host composition adapter that invokes checkout preparation before seller-order creation and persists quote/reservation references in the durable checkout workflow.
+1. Add a concrete host composition adapter that overrides the attempt-aware execution method, invokes Pricing/Inventory preparation before seller-order creation, and configures a versioned result codec that round-trips preparation references.
 2. Add PostgreSQL integration tests for competing synchronous checkout claims, lease expiry, heartbeat renewal, stale-token fencing, and retry exhaustion.
 3. Add event contract compatibility tests and subscriber inbox/deduplication where multiple consumers are introduced.
 4. Add versioned REST contracts, taxonomy synchronization, featured collections, and observability.
