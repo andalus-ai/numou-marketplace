@@ -30,8 +30,8 @@ public final class JdbcMarketplaceOrderRepository implements MarketplaceOrderRep
         String header = """
                 INSERT INTO marketplace_order
                     (id, tenant_id, buyer_id, seller_id, currency, status,
-                     cancellation_reason, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     cancellation_reason, created_at, updated_at, pricing_quote_id, inventory_reservation_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """;
         String lineSql = """
                 INSERT INTO marketplace_order_line
@@ -52,6 +52,8 @@ public final class JdbcMarketplaceOrderRepository implements MarketplaceOrderRep
                     s.setString(7, order.cancellationReason());
                     s.setTimestamp(8, Timestamp.from(order.createdAt()));
                     s.setTimestamp(9, Timestamp.from(order.updatedAt()));
+                    s.setString(10, order.pricingQuoteId());
+                    s.setString(11, order.inventoryReservationId());
                     s.executeUpdate();
                 }
                 try (PreparedStatement s = c.prepareStatement(lineSql)) {
@@ -157,8 +159,8 @@ public final class JdbcMarketplaceOrderRepository implements MarketplaceOrderRep
         try (PreparedStatement s = c.prepareStatement("""
                 INSERT INTO marketplace_order
                     (id, tenant_id, buyer_id, seller_id, currency, status,
-                     cancellation_reason, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     cancellation_reason, created_at, updated_at, pricing_quote_id, inventory_reservation_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """)) {
             s.setObject(1, order.id());
             s.setString(2, order.tenantId());
@@ -169,6 +171,8 @@ public final class JdbcMarketplaceOrderRepository implements MarketplaceOrderRep
             s.setString(7, order.cancellationReason());
             s.setTimestamp(8, Timestamp.from(order.createdAt()));
             s.setTimestamp(9, Timestamp.from(order.updatedAt()));
+            s.setString(10, order.pricingQuoteId());
+            s.setString(11, order.inventoryReservationId());
             s.executeUpdate();
         }
         try (PreparedStatement s = c.prepareStatement("""
@@ -233,7 +237,7 @@ public final class JdbcMarketplaceOrderRepository implements MarketplaceOrderRep
 
     private Optional<MarketplaceOrder> load(Connection c, String tenantId, UUID orderId) throws SQLException {
         String sql = """
-                SELECT id, tenant_id, buyer_id, currency, status, cancellation_reason, created_at, updated_at
+                SELECT id, tenant_id, buyer_id, currency, status, cancellation_reason, created_at, updated_at, pricing_quote_id, inventory_reservation_id
                   FROM marketplace_order WHERE tenant_id = ? AND id = ?
                 """;
         try (PreparedStatement s = c.prepareStatement(sql)) {
@@ -246,7 +250,8 @@ public final class JdbcMarketplaceOrderRepository implements MarketplaceOrderRep
                         r.getObject("id", UUID.class), r.getString("tenant_id"), r.getString("buyer_id"),
                         lines, r.getString("currency"), r.getTimestamp("created_at").toInstant(),
                         r.getTimestamp("updated_at").toInstant(),
-                        MarketplaceOrderStatus.valueOf(r.getString("status")), r.getString("cancellation_reason")));
+                        MarketplaceOrderStatus.valueOf(r.getString("status")), r.getString("cancellation_reason"),
+                        r.getString("pricing_quote_id"), r.getString("inventory_reservation_id")));
             }
         }
     }
