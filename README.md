@@ -41,6 +41,13 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 5. Keep each seller order independently fulfillable, cancellable, refundable, and reconcilable.
 6. Enforce tenant-scoped unique storefront slugs and one storefront per seller/tenant with database constraints, not only application checks.
 
+## Pricing and Inventory checkout preparation
+- `PricingQuoteValidationPort` is an anti-corruption boundary to Numou Pricing. Checkout validates each quote against trusted tenant, buyer, seller, offering, quantity, and checkout time; the response must match the request and remain valid. Marketplace stores quote identity/version/expiry references only and never calculates or persists authoritative monetary values.
+- `InventoryReservationPort` delegates stock reservation and release to Numou Inventory. Reservations are seller-scoped and use a deterministic idempotency key derived from the durable checkout-attempt ID and seller ID, so retries must return the original reservation rather than allocate duplicate stock.
+- `MarketplaceCheckoutPreparationService` validates all quotes before requesting any reservation, then reserves inventory once per seller order. If a later reservation fails, it releases earlier reservations in reverse order; compensation failures are attached to the original failure for recovery/diagnostics.
+- The preparation result contains only external quote and reservation references. Production checkout execution adapters must persist/reconcile these references with the durable checkout attempt or their own transactional workflow, and must release reservations if downstream order creation cannot proceed. Because process failure can interrupt compensation, Inventory adapters must support idempotent reserve/release and lookup/reconciliation by idempotency key.
+- Pricing and Inventory remain authoritative for quote validity, price, stock, reservation status, and expiry. Marketplace must not create a shadow price calculator, stock balance, or reservation ledger.
+
 ## PostgreSQL infrastructure
 - `numou-marketplace-infrastructure` contains JDBC adapters and Flyway migrations; it depends on application/domain contracts and does not introduce framework coupling into those modules.
 - `V1__marketplace_storefront_listing_and_discovery.sql` creates tenant-scoped storefront/listing tables, database uniqueness constraints, a PostgreSQL full-text search projection, and an outbox table.
@@ -86,7 +93,7 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - GitHub Actions runs the Maven reactor on pull requests and pushes to `main`; its Ubuntu runner provides Docker for Testcontainers.
 
 ## Next slices
-1. Add PostgreSQL integration tests for competing synchronous checkout claims, lease expiry, heartbeat renewal, stale-token fencing, and retry exhaustion.
-2. Add concrete Pricing, Inventory reservation, and authoritative order adapters through public contracts.
-4. Add event contract compatibility tests and subscriber inbox/deduplication where multiple consumers are introduced.
-5. Add versioned REST contracts, taxonomy synchronization, featured collections, and observability.
+1. Add a host composition adapter that invokes checkout preparation before seller-order creation and persists quote/reservation references in the durable checkout workflow.
+2. Add PostgreSQL integration tests for competing synchronous checkout claims, lease expiry, heartbeat renewal, stale-token fencing, and retry exhaustion.
+3. Add event contract compatibility tests and subscriber inbox/deduplication where multiple consumers are introduced.
+4. Add versioned REST contracts, taxonomy synchronization, featured collections, and observability.
