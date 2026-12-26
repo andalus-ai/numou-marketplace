@@ -30,19 +30,49 @@ public final class MarketplaceOrderApplicationService {
     }
 
     public MarketplaceOrder create(String idempotencyKey, List<MarketplaceOrderLine> lines, String currency) {
+        return createProposed(UUID.randomUUID(), null, null, idempotencyKey, lines, currency, null, null);
+    }
+
+    /**
+     * Creates or retrieves the deterministic seller order proposed by a durable checkout attempt.
+     * Expected tenant and buyer values are checked against authenticated contexts; they are not trusted
+     * as authority. Quote and reservation references are included in the idempotency fingerprint.
+     */
+    public MarketplaceOrder createForCheckout(String expectedTenantId, String expectedBuyerPartyId,
+            UUID plannedOrderId, String idempotencyKey, List<MarketplaceOrderLine> lines,
+            String currency, String pricingQuoteId, String inventoryReservationId) {
+        Objects.requireNonNull(plannedOrderId, "plannedOrderId is required");
+        if (pricingQuoteId == null || pricingQuoteId.isBlank())
+            throw new IllegalArgumentException("pricingQuoteId is required for checkout orders");
+        if (inventoryReservationId == null || inventoryReservationId.isBlank())
+            throw new IllegalArgumentException("inventoryReservationId is required for checkout orders");
+        return createProposed(plannedOrderId, expectedTenantId, expectedBuyerPartyId,
+                idempotencyKey, lines, currency, pricingQuoteId, inventoryReservationId);
+    }
+
+    private MarketplaceOrder createProposed(UUID proposedOrderId, String expectedTenantId,
+            String expectedBuyerPartyId, String idempotencyKey, List<MarketplaceOrderLine> lines,
+            String currency, String pricingQuoteId, String inventoryReservationId) {
         Objects.requireNonNull(lines, "lines are required");
         if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 200)
             throw new IllegalArgumentException("idempotencyKey must contain 1 to 200 characters");
         if (lines.isEmpty()) throw new IllegalArgumentException("Order must contain at least one line");
         String tenantId = required(tenantContext.requiredTenantId(), "trusted tenant context");
         String actorId = required(actorContext.requiredActorPartyId(), "trusted actor context");
+        if (expectedTenantId != null && !tenantId.equals(expectedTenantId))
+            throw new SecurityException("Checkout tenant does not match trusted tenant context");
+        if (expectedBuyerPartyId != null && !actorId.equals(expectedBuyerPartyId))
+            throw new SecurityException("Checkout buyer does not match authenticated actor context");
         String seller = lines.get(0).sellerId();
         if (lines.stream().anyMatch(line -> !seller.equals(line.sellerId())))
             throw new IllegalArgumentException("A marketplace order must contain lines from exactly one seller");
-        MarketplaceOrder proposed = MarketplaceOrder.create(UUID.randomUUID(), tenantId, actorId,
-                lines, currency, clock.instant());
+        MarketplaceOrder proposed = pricingQuoteId == null
+                ? MarketplaceOrder.create(proposedOrderId, tenantId, actorId, lines, currency, clock.instant())
+                : MarketplaceOrder.createForCheckout(proposedOrderId, tenantId, actorId, lines, currency,
+                        clock.instant(), pricingQuoteId, inventoryReservationId);
         authorization.requireBuyer(tenantId, actorId, proposed);
-        String fingerprint = MarketplaceOrderRequestFingerprint.calculate(tenantId, actorId, currency, lines);
+        String fingerprint = MarketplaceOrderRequestFingerprint.calculate(
+                tenantId, actorId, currency, lines, pricingQuoteId, inventoryReservationId);
         return orders.createOrGet(tenantId, idempotencyKey, fingerprint, proposed);
     }
 
