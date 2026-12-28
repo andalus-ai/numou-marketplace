@@ -47,7 +47,7 @@ class PostgresMarketplaceIntegrationTest {
     @BeforeEach
     void cleanDatabase() throws SQLException {
         try (Connection c = dataSource.getConnection(); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE marketplace_checkout_attempt, marketplace_listing_search, marketplace_outbox, marketplace_listing, marketplace_storefront CASCADE");
+            s.execute("TRUNCATE marketplace_inbox, marketplace_checkout_attempt, marketplace_listing_search, marketplace_outbox, marketplace_listing, marketplace_storefront CASCADE");
         }
     }
 
@@ -387,6 +387,58 @@ class PostgresMarketplaceIntegrationTest {
                 now.plusSeconds(22), now.plusSeconds(32), 2).isEmpty());
         assertTrue(leases.claimNext("worker-c", now.plusSeconds(22),
                 now.plusSeconds(32), 2).isEmpty());
+    }
+
+    @Test
+    void subscriberInboxDeduplicatesByConsumerAndEventAndCommitsWithSideEffect() throws Exception {
+        JdbcMarketplaceInboxStore inbox = new JdbcMarketplaceInboxStore();
+        UUID eventId = UUID.randomUUID();
+        Instant occurredAt = Instant.now();
+
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            assertTrue(inbox.processOnce(c, "discovery-v1", eventId, "tenant-a",
+                    "marketplace.listing.published.v1", occurredAt));
+            try (PreparedStatement sideEffect = c.prepareStatement(
+                    "INSERT INTO marketplace_inbox (consumer_name,event_id,tenant_id,event_type,occurred_at,processed_at) VALUES ('side-effect',?,'tenant-a','test',?,CURRENT_TIMESTAMP)")) {
+                sideEffect.setObject(1, UUID.randomUUID());
+                sideEffect.setTimestamp(2, Timestamp.from(occurredAt));
+                sideEffect.executeUpdate();
+            }
+            c.commit();
+        }
+
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            assertFalse(inbox.processOnce(c, "discovery-v1", eventId, "tenant-a",
+                    "marketplace.listing.published.v1", occurredAt),
+                    "same consumer/event pair must be a no-op on redelivery");
+            assertTrue(inbox.processOnce(c, "another-consumer-v1", eventId, "tenant-a",
+                    "marketplace.listing.published.v1", occurredAt),
+                    "each subscriber has an independent delivery receipt");
+            c.commit();
+        }
+    }
+
+    @Test
+    void inboxReceiptRollsBackWhenProjectionSideEffectFails() throws Exception {
+        JdbcMarketplaceInboxStore inbox = new JdbcMarketplaceInboxStore();
+        UUID eventId = UUID.randomUUID();
+        Instant occurredAt = Instant.now();
+
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            assertTrue(inbox.processOnce(c, "discovery-v1", eventId, "tenant-a",
+                    "marketplace.listing.published.v1", occurredAt));
+            c.rollback();
+        }
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            assertTrue(inbox.processOnce(c, "discovery-v1", eventId, "tenant-a",
+                    "marketplace.listing.published.v1", occurredAt),
+                    "a rolled-back receipt must not suppress a legitimate retry");
+            c.commit();
+        }
     }
 
     private tech.kayys.numou.commerce.marketplace.domain.CheckoutAttempt checkoutAttempt(
