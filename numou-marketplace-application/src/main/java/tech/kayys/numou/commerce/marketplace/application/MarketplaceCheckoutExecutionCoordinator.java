@@ -92,7 +92,7 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
         for (SellerOrderDraft sellerOrder : plan.sellerOrders()) {
             CheckoutInventoryReservationPort.Reservation reservation = reservations.get(sellerOrder.orderId());
             List<MarketplaceOrderLine> orderLines = sellerOrder.lines().stream().map(cartLine ->
-                    toOrderLine(cartLine, pricedByListing.get(cartLine.listingId()), acceptedQuote.currency())).toList();
+                    toOrderLine(cartLine, pricedByListing.get(cartLine.listingId()), quote.currency())).toList();
             String orderKey = idempotencyKey(tenantId, plan.cartId(), sellerOrder.orderId(), "seller-order");
             CheckoutExecutionResult.SellerOrderReference reference = Objects.requireNonNull(
                     orders.createOrGet(new CheckoutSellerOrderPort.SellerOrderCommand(
@@ -185,13 +185,13 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
             }
 
             List<MarketplaceOrderLine> orderLines = sellerOrder.lines().stream().map(cartLine ->
-                    toOrderLine(cartLine, pricedByListing.get(cartLine.listingId()), quote.currency())).toList();
+                    toOrderLine(cartLine, pricedByListing.get(cartLine.listingId()), acceptedQuote.currency())).toList();
             String orderKey = attemptKey(tenantId, checkoutAttemptId, sellerOrder.orderId(), "seller-order");
             CheckoutExecutionResult.SellerOrderReference reference = Objects.requireNonNull(
                     orders.createOrGet(new CheckoutSellerOrderPort.SellerOrderCommand(
                             tenantId, buyerPartyId, plan.cartId(), sellerOrder.orderId(),
                             sellerOrder.sellerPartyId(), orderKey, progress.inventoryReservationId(),
-                            quote.quoteId(), quote.currency(), orderLines)),
+                            acceptedQuote.quoteId(), acceptedQuote.currency(), orderLines)),
                     "Order capability returned no seller order reference");
             if (!sellerOrder.orderId().equals(reference.orderId())
                     || !sellerOrder.sellerPartyId().equals(reference.sellerPartyId()))
