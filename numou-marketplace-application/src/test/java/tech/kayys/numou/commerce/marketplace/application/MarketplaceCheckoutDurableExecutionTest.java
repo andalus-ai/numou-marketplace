@@ -62,6 +62,42 @@ class MarketplaceCheckoutDurableExecutionTest {
     }
 
     @Test
+    void retriesAmbiguousOrderSuccessWithoutCreatingADuplicate() {
+        UUID listing = UUID.randomUUID();
+        CheckoutPlan plan = plan(listing);
+        InMemoryProgress progress = new InMemoryProgress();
+        progress.rejectOrderCreatedOnce = true;
+        Map<String, CheckoutExecutionResult.SellerOrderReference> persistedOrders = new HashMap<>();
+        List<String> orderKeys = new ArrayList<>();
+        CheckoutSellerOrderPort orders = command -> {
+            orderKeys.add(command.idempotencyKey());
+            return persistedOrders.computeIfAbsent(command.idempotencyKey(), ignored ->
+                    new CheckoutExecutionResult.SellerOrderReference(
+                            command.sellerOrderId(), command.sellerPartyId(), "same-persisted-order"));
+        };
+        MarketplaceCheckoutExecutionCoordinator coordinator = coordinator(pricing(),
+                request -> new CheckoutInventoryReservationPort.Reservation(
+                        "reservation-1", "RESERVED", NOW.plusSeconds(300)), orders, progress);
+
+        assertThrows(IllegalStateException.class,
+                () -> coordinator.execute("tenant-a", "buyer-a", plan, ATTEMPT, LEASE));
+        assertEquals(1, persistedOrders.size(), "downstream order succeeded before checkpoint write failed");
+        assertEquals(CheckoutSellerProgressStatus.RESERVED,
+                progress.findByAttempt("tenant-a", ATTEMPT).getFirst().status());
+
+        CheckoutExecutionResult recovered =
+                coordinator.execute("tenant-a", "buyer-a", plan, ATTEMPT, LEASE);
+
+        assertEquals(1, recovered.sellerOrders().size());
+        assertEquals(1, persistedOrders.size(), "idempotent replay must not create a second order");
+        assertEquals(List.of(orderKeys.getFirst(), orderKeys.getFirst()), orderKeys);
+        assertEquals("same-persisted-order",
+                recovered.sellerOrders().getFirst().externalOrderReference());
+        assertEquals(CheckoutSellerProgressStatus.ORDER_CREATED,
+                progress.findByAttempt("tenant-a", ATTEMPT).getFirst().status());
+    }
+
+    @Test
     void quoteResolutionUsesAttemptScopedKeyAndRetriesRetrieveSameImmutableQuote() {
         UUID listing = UUID.randomUUID();
         CheckoutPlan plan = plan(listing);
@@ -175,6 +211,7 @@ class MarketplaceCheckoutDurableExecutionTest {
     private static final class InMemoryProgress implements CheckoutSellerProgressRepository {
         private final Map<UUID, CheckoutSellerProgress> records = new HashMap<>();
         boolean rejectWrites;
+        boolean rejectOrderCreatedOnce;
 
         @Override public CheckoutSellerProgress createOrLoad(CheckoutSellerProgress proposed) {
             return records.computeIfAbsent(proposed.sellerOrderId(), ignored -> proposed);
@@ -191,6 +228,10 @@ class MarketplaceCheckoutDurableExecutionTest {
                 long expectedVersion, UUID leaseToken, Instant now) {
             if (rejectWrites || !LEASE.equals(leaseToken))
                 throw new IllegalStateException("lease lost");
+            if (rejectOrderCreatedOnce && progress.status() == CheckoutSellerProgressStatus.ORDER_CREATED) {
+                rejectOrderCreatedOnce = false;
+                throw new IllegalStateException("simulate crash after downstream order success");
+            }
             CheckoutSellerProgress current = records.get(progress.sellerOrderId());
             if (current == null || current.version() != expectedVersion)
                 throw new IllegalStateException("stale progress version");
