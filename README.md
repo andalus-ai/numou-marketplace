@@ -87,6 +87,11 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - `MarketplaceCheckoutExecutionCoordinator` sequences Pricing validation, all seller reservations, then seller-order creation. It deliberately does not capture payment or release reservations after ambiguous partial failures.
 - Host adapters must implement transactional outbox/inbox or equivalent durable delivery, propagate tenant context, and make repeated calls with identical keys return the original result.
 
+## Checkout seller-order adapter
+- `MarketplaceCheckoutSellerOrderAdapter` implements the checkout seller-order port using Marketplace's own `MarketplaceOrderApplicationService`; it does not introduce a second Order owner.
+- Checkout order creation accepts the deterministic seller-order ID from the persisted checkout plan and validates the supplied tenant/buyer against trusted execution contexts.
+- The order aggregate and PostgreSQL adapter persist Pricing quote and Inventory reservation references alongside the immutable priced line snapshot. Both references participate in the tenant-scoped idempotency fingerprint and are returned on replay.
+- Flyway V7 adds nullable checkout-reference columns for backward compatibility with non-checkout orders and enforces that the two references are supplied together.
 ## Host adapter readiness
 - See [Checkout host-adapter readiness](docs/checkout-host-adapter-readiness.md) for the verified Pricing, Inventory, and seller-order API mappings, current integration gaps, ownership rules, and required conformance evidence.
 - The current Pricing API resolves a single offering and does not yet issue Marketplace's durable multi-line time-bounded quote contract. Inventory already exposes tenant-scoped idempotent reservation/recovery operations, but the host must resolve commercial offerings to inventory item/warehouse/UOM references. Marketplace remains the seller-order owner; its checkout adapter must align deterministic planned order IDs and persist quote/reservation references atomically.

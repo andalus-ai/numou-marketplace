@@ -94,6 +94,34 @@ class JdbcMarketplaceOrderRepositoryTest {
                 () -> repository.createOrGet("tenant-a", "checkout-key", changedFingerprint, changedOrder));
     }
 
+    @Test
+    void checkoutReferencesRoundTripAndAreBoundToIdempotencyFingerprint() {
+        UUID plannedId = UUID.randomUUID();
+        MarketplaceOrder proposed = MarketplaceOrder.createForCheckout(
+                plannedId, "tenant-a", "buyer-a", List.of(line("checkout-line")), "IDR",
+                Instant.parse("2026-12-25T00:00:00Z"), "quote-42", "reservation-84");
+        String fingerprint = MarketplaceOrderRequestFingerprint.calculate(
+                proposed.tenantId(), proposed.buyerId(), proposed.currency(), proposed.lines(),
+                proposed.pricingQuoteId(), proposed.inventoryReservationId());
+
+        MarketplaceOrder created = repository.createOrGet(
+                "tenant-a", "checkout-order-key", fingerprint, proposed);
+        MarketplaceOrder loaded = repository.findByTenantAndId("tenant-a", plannedId).orElseThrow();
+
+        assertEquals(plannedId, created.id());
+        assertEquals("quote-42", loaded.pricingQuoteId());
+        assertEquals("reservation-84", loaded.inventoryReservationId());
+
+        MarketplaceOrder changedReference = MarketplaceOrder.createForCheckout(
+                UUID.randomUUID(), "tenant-a", "buyer-a", List.of(line("checkout-line")), "IDR",
+                Instant.parse("2026-12-25T00:00:00Z"), "quote-43", "reservation-84");
+        String changedFingerprint = MarketplaceOrderRequestFingerprint.calculate(
+                changedReference.tenantId(), changedReference.buyerId(), changedReference.currency(),
+                changedReference.lines(), changedReference.pricingQuoteId(), changedReference.inventoryReservationId());
+        assertThrows(MarketplaceOrderIdempotencyConflictException.class,
+                () -> repository.createOrGet("tenant-a", "checkout-order-key", changedFingerprint, changedReference));
+    }
+
     private static MarketplaceOrder order() {
         return MarketplaceOrder.create(UUID.randomUUID(), "tenant-a", "buyer-a",
                 List.of(line("line-1")), "IDR", Instant.parse("2026-12-25T00:00:00Z"));
