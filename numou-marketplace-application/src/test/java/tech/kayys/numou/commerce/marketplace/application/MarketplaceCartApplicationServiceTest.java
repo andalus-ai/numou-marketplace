@@ -39,6 +39,42 @@ class MarketplaceCartApplicationServiceTest {
     }
 
     @Test
+    void configurationSnapshotReferenceCanChangeOnlyWithRefreshedQuoteAndSurvivesCheckoutReplay() {
+        InMemoryCarts repository = new InMemoryCarts();
+        MarketplaceCartApplicationService service = service(repository, "tenant-a", "buyer-a");
+        MarketplaceCart cart = service.createCart();
+        UUID listing = UUID.randomUUID();
+
+        MarketplaceCartLine initial = new MarketplaceCartLine(
+                listing, "offering-configurable", "seller-a", "quote-v1", 1, "configuration-snapshot-v1");
+        service.addLine(cart.id(), initial);
+        service.changeQuantity(cart.id(), listing, 3);
+
+        MarketplaceCartLine quantityChanged = service.getCart(cart.id()).lines().getFirst();
+        assertEquals("configuration-snapshot-v1", quantityChanged.configurationRef());
+
+        MarketplaceCartLine changedConfigurationWithoutNewQuote = new MarketplaceCartLine(
+                listing, "offering-configurable", "seller-a", "quote-v1", 3, "configuration-snapshot-v2");
+        assertThrows(IllegalArgumentException.class,
+                () -> service.replaceLine(cart.id(), changedConfigurationWithoutNewQuote));
+
+        MarketplaceCartLine refreshed = new MarketplaceCartLine(
+                listing, "offering-configurable", "seller-a", "quote-v2", 3, "configuration-snapshot-v2");
+        service.replaceLine(cart.id(), refreshed);
+        CheckoutPlan plan = service.beginCheckout(cart.id(), "config-attempt-1");
+
+        MarketplaceCart persisted = service.getCart(cart.id());
+        assertEquals("configuration-snapshot-v2", persisted.lines().getFirst().configurationRef());
+        assertEquals("quote-v2", persisted.lines().getFirst().priceQuoteId());
+        assertEquals("configuration-snapshot-v2",
+                plan.sellerOrders().getFirst().lines().getFirst().configurationRef());
+
+        CheckoutPlan replay = service.resumeCheckout(cart.id(), "config-attempt-1");
+        assertEquals("configuration-snapshot-v2",
+                replay.sellerOrders().getFirst().lines().getFirst().configurationRef());
+    }
+
+    @Test
     void cartBindsPendingAndCompletedCheckoutToOneIdempotencyKey() {
         InMemoryCarts repository = new InMemoryCarts();
         MarketplaceCartApplicationService service = service(repository, "tenant-a", "buyer-a");
