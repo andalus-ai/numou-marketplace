@@ -24,9 +24,11 @@ The reservation idempotency key must remain stable across checkout retries. The 
 
 ## Pricing configuration boundary
 
-The Marketplace checkout pricing port remains neutral and must not import Commerce Pricing domain classes. Its host adapter is responsible for constructing a tenant-scoped Pricing request and resolving the completed, validated configuration context required by Pricing.
+The Marketplace cart line now carries an optional opaque `configurationRef`, owned by the Configuration capability. It is a reference to an immutable, completed configuration snapshot—not a mutable draft ID, a serialized copy of option data, or a Marketplace-owned configuration aggregate. Simple/non-configurable offerings may leave it null.
 
-Do not synthesize a configuration or silently use a global price book. The current Marketplace cart line carries listing, offering, seller, source quote identity, and quantity; it does not yet persist a selected configuration snapshot. Therefore configurable-offering checkout must not be enabled through this adapter until the cart/checkout snapshot can carry a stable, validated configuration reference (including selected options) or an authoritative Commerce configuration lookup can recover that exact snapshot.
+The reference is retained by cart quantity changes, seller-order plans, and the versioned checkout-plan snapshot. Replacing a selected configuration requires a refreshed source price quote; the cart rejects a configuration-reference change paired with the old quote. Durable checkout forwards the exact reference to Pricing and validates that the returned priced line carries the same reference before any Inventory or Order call.
+
+The host Pricing adapter must resolve the reference within the trusted tenant and verify it belongs to the requested offering and canonical product, is completed/validated, and represents the exact selected options. It must bind the resolved configuration data into the durable quote request fingerprint and immutable quote snapshot. Do not synthesize configuration data, accept mutable references, or silently use a global price book. A missing, stale, cross-tenant, wrong-product, or wrong-offering reference must fail closed.
 
 ## Validation expectations
 
