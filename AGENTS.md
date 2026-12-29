@@ -22,7 +22,7 @@ This repository owns the Numou Marketplace capability. Keep it independently bui
 - numou-marketplace-application: use cases and outbound ports.
 - Cart checkout may span sellers, but order drafts must be partitioned into exactly one order per seller. Stable order IDs must be derived from tenant + cart + seller so retries can resume without duplication.
 - Persist CHECKOUT_PENDING before invoking downstream checkout execution. Do not mark a cart CHECKED_OUT until the execution adapter returns the complete expected seller-order set.
-- Checkout adapters own idempotent downstream execution, pricing quote validation, inventory reservations, payment authorization/capture sequencing, and outbox/inbox recovery; Marketplace owns orchestration only.
+- Checkout adapters own idempotent downstream execution, Pricing quote validation, Inventory reservations, and outbox/inbox recovery; Marketplace owns orchestration only. Payment authorization/capture, settlement, seller payables, and ledger state remain Finance-owned.
 - numou-marketplace-infrastructure: PostgreSQL JDBC adapters and Flyway migrations. Keep SQL and framework dependencies here.
 - Repository save operations use the prior aggregate `updated_at` as an optimistic compare-and-swap token; null is reserved for inserts.
 - Discovery SQL must always bind trusted tenant scope and expose only PUBLISHED listings for ACTIVE storefronts. Search projections are not authoritative source data.
@@ -31,6 +31,7 @@ This repository owns the Numou Marketplace capability. Keep it independently bui
 ## Quality gates
 - Add tests for domain transitions, tenant isolation, authorization, idempotency, concurrency, and outbox recovery.
 - Keep APIs versioned and integration contracts documented.
+- Checkout configuration references and their production gate are documented in `docs/CHECKOUT-CONFIGURATION-REFERENCE.md`; product/UOM-to-Inventory mapping is documented in `docs/CHECKOUT-PRODUCT-INVENTORY-MAPPING.md`.
 - Do not claim a build or test passed unless it was actually run.
 
 - Production lifecycle service wiring must inject `MarketplaceLifecycleEventWriter`; repository-only compatibility constructors do not emit integration events.
