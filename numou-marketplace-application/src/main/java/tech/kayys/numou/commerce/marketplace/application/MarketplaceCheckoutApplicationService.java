@@ -10,7 +10,6 @@ import tech.kayys.numou.commerce.marketplace.domain.MarketplaceCart;
 import tech.kayys.numou.commerce.marketplace.domain.MarketplaceCartStatus;
 import java.util.HashSet;
 import java.util.Set;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -43,18 +42,19 @@ public final class MarketplaceCheckoutApplicationService {
                 .orElseThrow(() -> new IllegalArgumentException("Cart not found"));
 
         if (cart.status() == MarketplaceCartStatus.ACTIVE) {
-            cart = cart.beginCheckout(now);
-            cart = carts.save(cart);
+            MarketplaceCart pending = cart.beginCheckout(laterThan(cart.updatedAt(), now));
+            cart = carts.save(pending, cart.updatedAt());
         } else if (cart.status() != MarketplaceCartStatus.CHECKOUT_PENDING) {
             throw new IllegalStateException("Cart cannot be checked out from " + cart.status());
         }
 
         UUID stableCartId = cart.id();
-        CheckoutPlan plan = cart.createCheckoutPlan(sellerPartyId -> stableOrderId(tenantId, stableCartId, sellerPartyId));
+        CheckoutPlan plan = cart.createCheckoutPlan(
+                sellerPartyId -> MarketplaceSellerOrderIdFactory.forSeller(tenantId, stableCartId, sellerPartyId));
         CheckoutExecutionResult result = checkoutExecution.execute(tenantId, buyerPartyId, plan);
         validateResult(plan, result);
-        Instant completedAt = now.isBefore(cart.updatedAt()) ? cart.updatedAt() : now;
-        carts.save(cart.completeCheckout(completedAt));
+        MarketplaceCart completed = cart.completeCheckout(laterThan(cart.updatedAt(), now));
+        carts.save(completed, cart.updatedAt());
         return result;
     }
 
@@ -70,8 +70,9 @@ public final class MarketplaceCheckoutApplicationService {
             throw new IllegalStateException("checkout execution returned unexpected or duplicate seller orders");
     }
 
-    private static UUID stableOrderId(String tenantId, UUID cartId, String sellerPartyId) {
-        String key = tenantId + ":" + cartId + ":" + sellerPartyId;
-        return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
+    private static Instant laterThan(Instant previous, Instant requested) {
+        Instant candidate = requested.isAfter(previous) ? requested : previous;
+        candidate = candidate.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        return candidate.isAfter(previous) ? candidate : previous.plusNanos(1_000);
     }
 }

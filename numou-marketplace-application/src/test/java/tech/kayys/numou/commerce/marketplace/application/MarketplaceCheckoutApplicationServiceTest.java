@@ -65,7 +65,9 @@ class MarketplaceCheckoutApplicationServiceTest {
             if (!"tenant-a".equals(tenant) || !"buyer-a".equals(buyer) || !current.id().equals(id)) return Optional.empty();
             return Optional.of(current);
         }
-        @Override public MarketplaceCart save(MarketplaceCart cart) {
+        @Override public MarketplaceCart save(MarketplaceCart cart, Instant expectedUpdatedAt) {
+            if (expectedUpdatedAt == null || !current.updatedAt().equals(expectedUpdatedAt))
+                throw new IllegalStateException("stale cart");
             current = cart;
             saved.add(cart);
             return cart;
