@@ -69,6 +69,9 @@ public record MarketplaceCart(
         if (!current.offeringId().equals(replacement.offeringId())
                 || !current.sellerPartyId().equals(replacement.sellerPartyId()))
             throw new IllegalArgumentException("listing, offering, and seller identity cannot change within a cart line");
+        if (!Objects.equals(current.configurationRef(), replacement.configurationRef())
+                && current.priceQuoteId().equals(replacement.priceQuoteId()))
+            throw new IllegalArgumentException("configuration change requires a refreshed price quote");
         changed.set(index, replacement);
         return revise(changed, status, now);
     }
