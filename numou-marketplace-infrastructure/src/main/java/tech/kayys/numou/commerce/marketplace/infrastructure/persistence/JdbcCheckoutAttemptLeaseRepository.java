@@ -157,7 +157,8 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
                 """.formatted(allowedPreviousStates);
         try (Connection c = dataSource.getConnection()) {
             c.setAutoCommit(false);
-            try (PreparedStatement s = c.prepareStatement(sql)) {
+            try {
+                try (PreparedStatement s = c.prepareStatement(sql)) {
                 s.setString(1, attempt.status().name());
                 s.setLong(2, attempt.version());
                 s.setString(3, attempt.resultJson());
@@ -176,9 +177,14 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
                 if (s.executeUpdate() != 1)
                     throw new MarketplaceOptimisticLockException("checkout lease was lost or attempt version changed");
             }
-            outbox.append(c, CheckoutAttemptOutboxEventFactory.changed(attempt));
-            c.commit();
-            return attempt;
+                outbox.append(c, CheckoutAttemptOutboxEventFactory.changed(attempt));
+                c.commit();
+                return attempt;
+            } catch (Exception failure) {
+                try { c.rollback(); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
+                if (failure instanceof RuntimeException runtime) throw runtime;
+                throw new IllegalStateException("could not update leased checkout attempt", failure);
+            }
         } catch (SQLException e) {
             throw new IllegalStateException("could not update leased checkout attempt", e);
         }
