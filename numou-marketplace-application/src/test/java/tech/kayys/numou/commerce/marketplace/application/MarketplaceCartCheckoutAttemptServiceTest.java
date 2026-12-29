@@ -56,7 +56,8 @@ class MarketplaceCartCheckoutAttemptServiceTest {
         assertEquals(first, replay);
         assertEquals(1, f.attempts.executions);
         assertEquals(2, f.attempts.plans.size());
-        assertEquals(first.sellerOrders(), f.attempts.plans.getLast().sellerOrders());
+        assertEquals(first.sellerOrders().stream().map(CheckoutExecutionResult.SellerOrderReference::orderId).toList(),
+                f.attempts.plans.getLast().sellerOrders().stream().map(SellerOrderDraft::orderId).toList());
         assertThrows(IllegalArgumentException.class,
                 () -> f.checkout.checkout(f.cart.id(), "different-key"));
     }
