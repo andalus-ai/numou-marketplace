@@ -30,6 +30,7 @@ public final class MarketplaceCartCheckoutAttemptService {
 
         CheckoutExecutionResult result = Objects.requireNonNull(
                 attempts.checkout(plan, key), "checkout attempt returned no result");
+        MarketplaceCheckoutResultValidator.validate(plan, result);
         // The attempt service validates the full seller-order set before returning success.
         // This transition is idempotent so a retry can repair a lost cart-completion response.
         carts.completeCheckout(cartId);
