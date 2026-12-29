@@ -96,8 +96,11 @@ public final class MarketplaceCartApplicationService {
     }
 
     private Instant laterThan(Instant previous) {
-        Instant now = clock.instant();
-        return now.isAfter(previous) ? now : previous.plusNanos(1);
+        Instant candidate = clock.instant().isAfter(previous) ? clock.instant() : previous;
+        // PostgreSQL TIMESTAMPTZ stores microsecond precision; CAS timestamps must advance
+        // by at least one persisted unit, not merely one nanosecond.
+        candidate = candidate.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        return candidate.isAfter(previous) ? candidate : previous.plusNanos(1_000);
     }
 
     private String tenant() { return required(tenantContext.requiredTenantId(), "trusted tenant context"); }
