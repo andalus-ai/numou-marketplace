@@ -3,18 +3,32 @@ package tech.kayys.numou.commerce.marketplace.application.port;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 /**
- * Authoritative quote validation and immutable line-price snapshot supplied by Pricing.
- * Implementations must scope resolution to the supplied tenant and buyer, return one
- * complete priced line for each requested listing, preserve seller/offering/quote identity
- * and quantity, and return a quote that is valid at response time. Marketplace validates
- * these invariants again before it asks Inventory to reserve stock.
+ * Authoritative immutable checkout quote boundary supplied by Pricing.
+ * Implementations of the durable methods must atomically bind the complete request to the
+ * tenant + buyer + attempt-scoped idempotency key and return the original quote on replay.
  */
 public interface CheckoutPricingPort {
+    /** Legacy quote resolution retained for non-durable checkout integrations. */
     CheckoutPriceQuote resolveQuote(String tenantId, String buyerPartyId, UUID cartId,
                                     List<CheckoutPriceLineRequest> lines);
+
+    /**
+     * Durable attempt-scoped quote creation/retrieval. Production adapters must override this;
+     * the default fails closed rather than wrapping unrelated price lookups in a fabricated quote.
+     */
+    default CheckoutPriceQuote resolveOrGetQuote(String tenantId, String buyerPartyId, UUID cartId,
+            UUID checkoutAttemptId, String idempotencyKey, List<CheckoutPriceLineRequest> lines) {
+        throw new UnsupportedOperationException("Pricing adapter does not support durable checkout quotes");
+    }
+
+    /** Retrieve the exact immutable quote previously persisted in seller progress. */
+    default Optional<CheckoutPriceQuote> findQuote(String tenantId, String buyerPartyId, String quoteId) {
+        return Optional.empty();
+    }
 
     record CheckoutPriceLineRequest(UUID listingId, String offeringId, String sellerPartyId,
                                     String quoteId, int quantity) { }

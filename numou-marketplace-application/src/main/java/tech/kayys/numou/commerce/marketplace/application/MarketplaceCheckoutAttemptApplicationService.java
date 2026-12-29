@@ -102,7 +102,7 @@ public final class MarketplaceCheckoutAttemptApplicationService {
         try {
             CheckoutPlan executionPlan = persistedPlan;
             Callable<CheckoutExecutionResult> operation = () -> {
-                CheckoutExecutionResult result = execution.execute(tenantId, buyerId, executionPlan, claim.attempt().id());
+                CheckoutExecutionResult result = execution.execute(tenantId, buyerId, executionPlan, claim.attempt().id(), claim.leaseToken());
                 validateResult(executionPlan, result);
                 return result;
             };
