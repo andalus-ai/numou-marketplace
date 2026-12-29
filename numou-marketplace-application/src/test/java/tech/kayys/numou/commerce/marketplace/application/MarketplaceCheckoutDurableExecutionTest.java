@@ -138,8 +138,7 @@ class MarketplaceCheckoutDurableExecutionTest {
         return (tenant, buyer, cart, lines) -> quote(lines.getFirst().listingId());
     }
 
-    private static CheckoutPricingPort.CheckoutPriceQuote quote() {
-        UUID listing = UUID.randomUUID();
+    private static CheckoutPricingPort.CheckoutPriceQuote quote(UUID listing) {
         return new CheckoutPricingPort.CheckoutPriceQuote("durable-quote", "IDR",
                 NOW.plusSeconds(120), List.of(new CheckoutPricingPort.PricedCheckoutLine(
                 listing, "offering-a", "seller-a", "price-quote-a", "product-a", "Item A",
