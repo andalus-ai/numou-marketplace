@@ -16,6 +16,9 @@ class MarketplaceEventContractTest {
         assertEquals(1, MarketplaceEventContract.requireSupportedVersion("marketplace.checkout-attempt.orders-created.v1"));
         assertEquals(1, MarketplaceEventContract.requireSupportedVersion("marketplace.checkout-attempt.completed.v1"));
         assertEquals(1, MarketplaceEventContract.requireSupportedVersion("marketplace.checkout-attempt.failed.v1"));
+        assertEquals(1, MarketplaceEventContract.requireSupportedVersion("marketplace.checkout-seller-progress.quoted.v1"));
+        assertEquals(1, MarketplaceEventContract.requireSupportedVersion("marketplace.checkout-seller-progress.reserved.v1"));
+        assertEquals(1, MarketplaceEventContract.requireSupportedVersion("marketplace.checkout-seller-progress.order-created.v1"));
     }
 
     @Test
