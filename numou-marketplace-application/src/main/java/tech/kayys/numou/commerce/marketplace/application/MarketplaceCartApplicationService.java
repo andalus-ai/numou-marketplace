@@ -41,19 +41,19 @@ public final class MarketplaceCartApplicationService {
     }
 
     public MarketplaceCart addLine(UUID cartId, MarketplaceCartLine line) {
-        return update(cartId, current -> current.addLine(line, clock.instant()));
+        return update(cartId, current -> current.addLine(line, laterThan(current.updatedAt())));
     }
 
     public MarketplaceCart replaceLine(UUID cartId, MarketplaceCartLine line) {
-        return update(cartId, current -> current.replaceLine(line, clock.instant()));
+        return update(cartId, current -> current.replaceLine(line, laterThan(current.updatedAt())));
     }
 
     public MarketplaceCart changeQuantity(UUID cartId, UUID listingId, int quantity) {
-        return update(cartId, current -> current.changeQuantity(listingId, quantity, clock.instant()));
+        return update(cartId, current -> current.changeQuantity(listingId, quantity, laterThan(current.updatedAt())));
     }
 
     public MarketplaceCart removeLine(UUID cartId, UUID listingId) {
-        return update(cartId, current -> current.removeLine(listingId, clock.instant()));
+        return update(cartId, current -> current.removeLine(listingId, laterThan(current.updatedAt())));
     }
 
     /**
@@ -64,7 +64,7 @@ public final class MarketplaceCartApplicationService {
         String tenantId = tenant();
         String buyerId = buyer();
         MarketplaceCart current = load(tenantId, buyerId, cartId);
-        MarketplaceCart pending = current.beginCheckout(clock.instant());
+        MarketplaceCart pending = current.beginCheckout(laterThan(current.updatedAt()));
         MarketplaceCart saved = carts.save(pending, current.updatedAt());
         return saved.createCheckoutPlan(sellerId -> UUID.nameUUIDFromBytes(
                 ("marketplace-seller-order:v1:" + tenantId + ":" + saved.id() + ":" + sellerId)
@@ -73,11 +73,11 @@ public final class MarketplaceCartApplicationService {
 
     /** Call only after the durable checkout attempt has completed successfully. */
     public MarketplaceCart completeCheckout(UUID cartId) {
-        return update(cartId, current -> current.completeCheckout(clock.instant()));
+        return update(cartId, current -> current.completeCheckout(laterThan(current.updatedAt())));
     }
 
     public MarketplaceCart abandon(UUID cartId) {
-        return update(cartId, current -> current.abandon(clock.instant()));
+        return update(cartId, current -> current.abandon(laterThan(current.updatedAt())));
     }
 
     private MarketplaceCart update(UUID cartId,
@@ -93,6 +93,11 @@ public final class MarketplaceCartApplicationService {
         Objects.requireNonNull(cartId, "cartId is required");
         return carts.findByTenantBuyerAndId(tenantId, buyerId, cartId)
                 .orElseThrow(() -> new IllegalArgumentException("Marketplace cart not found"));
+    }
+
+    private Instant laterThan(Instant previous) {
+        Instant now = clock.instant();
+        return now.isAfter(previous) ? now : previous.plusNanos(1);
     }
 
     private String tenant() { return required(tenantContext.requiredTenantId(), "trusted tenant context"); }
