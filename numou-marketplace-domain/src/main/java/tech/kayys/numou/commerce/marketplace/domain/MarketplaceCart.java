@@ -45,10 +45,31 @@ public record MarketplaceCart(
                 throw new IllegalArgumentException("listing identity cannot change within an existing cart line");
             if (!current.priceQuoteId().equals(line.priceQuoteId()))
                 throw new IllegalArgumentException("price quote changed; refresh the existing cart line explicitly");
+            if (!Objects.equals(current.configurationRef(), line.configurationRef()))
+                throw new IllegalArgumentException("configuration changed; replace the existing cart line explicitly");
             changed.set(existing, current.withQuantity(Math.addExact(current.quantity(), line.quantity())));
         } else {
             changed.add(line);
         }
+        return revise(changed, status, now);
+    }
+
+    /**
+     * Explicitly refreshes the selected quote/configuration snapshot without changing
+     * listing, offering, or seller identity. This is the only way to replace a cart
+     * line's configuration reference after it has been added.
+     */
+    public MarketplaceCart replaceLine(MarketplaceCartLine replacement, Instant now) {
+        requireActive();
+        Objects.requireNonNull(replacement, "replacement is required");
+        List<MarketplaceCartLine> changed = new ArrayList<>(lines);
+        int index = indexOf(replacement.listingId());
+        if (index < 0) throw new IllegalArgumentException("listing not found in cart");
+        MarketplaceCartLine current = changed.get(index);
+        if (!current.offeringId().equals(replacement.offeringId())
+                || !current.sellerPartyId().equals(replacement.sellerPartyId()))
+            throw new IllegalArgumentException("listing, offering, and seller identity cannot change within a cart line");
+        changed.set(index, replacement);
         return revise(changed, status, now);
     }
 
