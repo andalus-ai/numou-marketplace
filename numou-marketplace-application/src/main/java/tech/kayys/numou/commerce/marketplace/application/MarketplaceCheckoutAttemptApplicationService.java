@@ -15,7 +15,7 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 
 /** Synchronous checkout shares the durable lease boundary with background recovery workers. */
-public final class MarketplaceCheckoutAttemptApplicationService {
+public final class MarketplaceCheckoutAttemptApplicationService implements MarketplaceCheckoutAttemptPort {
     private final CheckoutAttemptRepository attempts;
     private final CheckoutAttemptLeaseRepository leases;
     private final MarketplaceTenantContext tenantContext;
@@ -52,6 +52,7 @@ public final class MarketplaceCheckoutAttemptApplicationService {
         this.maxLeaseAttempts = maxLeaseAttempts;
     }
 
+    @Override
     public CheckoutExecutionResult checkout(CheckoutPlan requestedPlan, String idempotencyKey) {
         Objects.requireNonNull(requestedPlan, "requestedPlan");
         String tenantId = required(tenantContext.requiredTenantId(), "trusted tenant context");
