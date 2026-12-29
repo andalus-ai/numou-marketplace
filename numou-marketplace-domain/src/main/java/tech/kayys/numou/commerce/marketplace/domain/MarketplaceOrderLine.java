@@ -35,6 +35,8 @@ public record MarketplaceOrderLine(
         if (configurationRef != null && configurationRef.isBlank())
             throw new IllegalArgumentException("configurationRef cannot be blank");
         if (configurationRef != null) configurationRef = configurationRef.trim();
+        if (configurationRef != null && configurationRef.length() > 200)
+            throw new IllegalArgumentException("configurationRef cannot exceed 200 characters");
     }
 
     private static String required(String value, String name) {
