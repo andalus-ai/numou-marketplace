@@ -133,7 +133,7 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
         List<CheckoutPricingPort.CheckoutPriceLineRequest> requested = plan.sellerOrders().stream()
                 .flatMap(order -> order.lines().stream())
                 .map(line -> new CheckoutPricingPort.CheckoutPriceLineRequest(line.listingId(),
-                        line.offeringId(), line.sellerPartyId(), line.priceQuoteId(), line.quantity()))
+                        line.offeringId(), line.sellerPartyId(), line.priceQuoteId(), line.quantity(), line.configurationRef()))
                 .toList();
 
         List<CheckoutSellerProgress> existing = sellerProgress.findByAttempt(tenantId, checkoutAttemptId);
