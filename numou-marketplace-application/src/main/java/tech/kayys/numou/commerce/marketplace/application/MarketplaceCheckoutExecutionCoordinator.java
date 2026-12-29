@@ -92,7 +92,7 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
         for (SellerOrderDraft sellerOrder : plan.sellerOrders()) {
             CheckoutInventoryReservationPort.Reservation reservation = reservations.get(sellerOrder.orderId());
             List<MarketplaceOrderLine> orderLines = sellerOrder.lines().stream().map(cartLine ->
-                    toOrderLine(cartLine, pricedByListing.get(cartLine.listingId()), quote.currency())).toList();
+                    toOrderLine(cartLine, pricedByListing.get(cartLine.listingId()), acceptedQuote.currency())).toList();
             String orderKey = idempotencyKey(tenantId, plan.cartId(), sellerOrder.orderId(), "seller-order");
             CheckoutExecutionResult.SellerOrderReference reference = Objects.requireNonNull(
                     orders.createOrGet(new CheckoutSellerOrderPort.SellerOrderCommand(
@@ -144,11 +144,12 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
             quote = pricing.resolveOrGetQuote(tenantId, buyerPartyId, plan.cartId(), checkoutAttemptId,
                     attemptKey(tenantId, checkoutAttemptId, null, "pricing-quote"), requested);
         }
-        quote = Objects.requireNonNull(quote, "Pricing returned no checkout quote");
-        validateQuote(quote, requested);
+        final CheckoutPricingPort.CheckoutPriceQuote acceptedQuote =
+                Objects.requireNonNull(quote, "Pricing returned no checkout quote");
+        validateQuote(acceptedQuote, requested);
 
         Map<UUID, CheckoutPricingPort.PricedCheckoutLine> pricedByListing = new HashMap<>();
-        quote.lines().forEach(line -> pricedByListing.put(line.listingId(), line));
+        acceptedQuote.lines().forEach(line -> pricedByListing.put(line.listingId(), line));
         Map<UUID, CheckoutSellerProgress> bySellerOrder = new HashMap<>();
         existing.forEach(progress -> bySellerOrder.put(progress.sellerOrderId(), progress));
 
@@ -161,10 +162,10 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
                         .getBytes(StandardCharsets.UTF_8));
                 CheckoutSellerProgress proposed = new CheckoutSellerProgress(progressId, tenantId,
                         checkoutAttemptId, plan.cartId(), sellerOrder.orderId(), sellerOrder.sellerPartyId(),
-                        quote.quoteId(), null, CheckoutSellerProgressStatus.QUOTED, 0, createdAt, createdAt);
+                        acceptedQuote.quoteId(), null, CheckoutSellerProgressStatus.QUOTED, 0, createdAt, createdAt);
                 progress = sellerProgress.createOrLoad(proposed);
             }
-            validateProgressBinding(progress, tenantId, checkoutAttemptId, plan, sellerOrder, quote.quoteId());
+            validateProgressBinding(progress, tenantId, checkoutAttemptId, plan, sellerOrder, acceptedQuote.quoteId());
 
             if (progress.status() == CheckoutSellerProgressStatus.QUOTED) {
                 String reservationKey = attemptKey(tenantId, checkoutAttemptId, sellerOrder.orderId(), "inventory");
@@ -215,10 +216,10 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
             throw new IllegalStateException("persisted seller progress does not match the immutable checkout snapshot");
     }
 
-    private static void validateReservation(CheckoutInventoryReservationPort.Reservation reservation) {
+    private void validateReservation(CheckoutInventoryReservationPort.Reservation reservation) {
         if (reservation.reservationId() == null || reservation.reservationId().isBlank()
                 || !"RESERVED".equals(reservation.status()) || reservation.expiresAt() == null
-                || !reservation.expiresAt().isAfter(Instant.now()))
+                || !reservation.expiresAt().isAfter(clock.instant()))
             throw new IllegalStateException("Inventory did not confirm an active reservation");
     }
 
