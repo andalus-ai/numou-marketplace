@@ -63,7 +63,9 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
                             sellerOrder.sellerPartyId(), reservationKey,
                             sellerOrder.lines().stream().map(line ->
                                     new CheckoutInventoryReservationPort.ReservationLine(
-                                            line.offeringId(), line.quantity())).toList())),
+                                            pricedByListing.get(line.listingId()).productId(),
+                                            line.offeringId(), line.quantity(),
+                                            pricedByListing.get(line.listingId()).unit())).toList())),
                     "Inventory returned no reservation");
             if (reservation.reservationId() == null || reservation.reservationId().isBlank()
                     || !"RESERVED".equals(reservation.status())
