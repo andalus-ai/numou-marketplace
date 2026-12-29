@@ -3,6 +3,8 @@ package tech.kayys.numou.commerce.marketplace.infrastructure.persistence;
 import tech.kayys.numou.commerce.marketplace.application.port.CheckoutAttemptRepository;
 import tech.kayys.numou.commerce.marketplace.domain.CheckoutAttempt;
 import tech.kayys.numou.commerce.marketplace.domain.CheckoutAttemptStatus;
+import tech.kayys.numou.commerce.marketplace.infrastructure.outbox.CheckoutAttemptOutboxEventFactory;
+import tech.kayys.numou.commerce.marketplace.infrastructure.outbox.JdbcMarketplaceOutboxStore;
 
 import javax.sql.DataSource;
 import java.sql.*;
@@ -13,9 +15,11 @@ import java.util.UUID;
 /** PostgreSQL implementation with tenant-scoped uniqueness and optimistic version checks. */
 public final class JdbcCheckoutAttemptRepository implements CheckoutAttemptRepository {
     private final DataSource dataSource;
+    private final JdbcMarketplaceOutboxStore outbox;
 
     public JdbcCheckoutAttemptRepository(DataSource dataSource) {
         this.dataSource = Objects.requireNonNull(dataSource);
+        this.outbox = new JdbcMarketplaceOutboxStore(dataSource);
     }
 
     @Override
@@ -24,6 +28,7 @@ public final class JdbcCheckoutAttemptRepository implements CheckoutAttemptRepos
         try (Connection connection = dataSource.getConnection()) {
             connection.setAutoCommit(false);
             try {
+                int inserted;
                 try (PreparedStatement insert = connection.prepareStatement("""
                         INSERT INTO marketplace_checkout_attempt
                         (id, tenant_id, buyer_party_id, cart_id, idempotency_key, checkout_plan,
@@ -41,7 +46,7 @@ public final class JdbcCheckoutAttemptRepository implements CheckoutAttemptRepos
                     insert.setLong(8, attempt.version());
                     insert.setTimestamp(9, Timestamp.from(attempt.createdAt()));
                     insert.setTimestamp(10, Timestamp.from(attempt.updatedAt()));
-                    insert.executeUpdate();
+                    inserted = insert.executeUpdate();
                 }
 
                 CheckoutAttempt byCart = selectByCart(connection, attempt.tenantId(), attempt.cartId());
@@ -55,6 +60,7 @@ public final class JdbcCheckoutAttemptRepository implements CheckoutAttemptRepos
                         || !existing.cartId().equals(attempt.cartId())
                         || !existing.idempotencyKey().equals(attempt.idempotencyKey()))
                     throw new IllegalStateException("checkout cart or idempotency key is already bound to another request");
+                if (inserted == 1) outbox.append(connection, CheckoutAttemptOutboxEventFactory.started(existing));
                 connection.commit();
                 return existing;
             } catch (Exception failure) {
@@ -105,22 +111,27 @@ public final class JdbcCheckoutAttemptRepository implements CheckoutAttemptRepos
                   AND checkout_plan = ?::jsonb
                   AND status IN (%s)
                 """.formatted(allowedPreviousStates);
-        try (Connection c = dataSource.getConnection(); PreparedStatement s = c.prepareStatement(sql)) {
-            s.setString(1, attempt.status().name());
-            s.setLong(2, attempt.version());
-            s.setString(3, attempt.resultJson());
-            s.setString(4, attempt.failureCode());
-            s.setString(5, attempt.failureMessage());
-            s.setTimestamp(6, Timestamp.from(attempt.updatedAt()));
-            s.setString(7, attempt.tenantId());
-            s.setObject(8, attempt.id());
-            s.setLong(9, expectedVersion);
-            s.setString(10, attempt.buyerPartyId());
-            s.setObject(11, attempt.cartId());
-            s.setString(12, attempt.idempotencyKey());
-            s.setString(13, attempt.checkoutPlanJson());
-            if (s.executeUpdate() != 1)
-                throw new MarketplaceOptimisticLockException("checkout attempt changed or does not belong to tenant");
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            try (PreparedStatement s = c.prepareStatement(sql)) {
+                s.setString(1, attempt.status().name());
+                s.setLong(2, attempt.version());
+                s.setString(3, attempt.resultJson());
+                s.setString(4, attempt.failureCode());
+                s.setString(5, attempt.failureMessage());
+                s.setTimestamp(6, Timestamp.from(attempt.updatedAt()));
+                s.setString(7, attempt.tenantId());
+                s.setObject(8, attempt.id());
+                s.setLong(9, expectedVersion);
+                s.setString(10, attempt.buyerPartyId());
+                s.setObject(11, attempt.cartId());
+                s.setString(12, attempt.idempotencyKey());
+                s.setString(13, attempt.checkoutPlanJson());
+                if (s.executeUpdate() != 1)
+                    throw new MarketplaceOptimisticLockException("checkout attempt changed or does not belong to tenant");
+            }
+            outbox.append(c, CheckoutAttemptOutboxEventFactory.changed(attempt));
+            c.commit();
             return attempt;
         } catch (SQLException e) {
             throw new IllegalStateException("could not update checkout attempt", e);
