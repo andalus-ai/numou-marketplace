@@ -39,6 +39,28 @@ class MarketplaceCartApplicationServiceTest {
     }
 
     @Test
+    void cartBindsPendingAndCompletedCheckoutToOneIdempotencyKey() {
+        InMemoryCarts repository = new InMemoryCarts();
+        MarketplaceCartApplicationService service = service(repository, "tenant-a", "buyer-a");
+        MarketplaceCart cart = service.createCart();
+        service.addLine(cart.id(), new MarketplaceCartLine(
+                UUID.randomUUID(), "offering-a", "seller-a", "quote-a", 1));
+
+        CheckoutPlan first = service.beginCheckout(cart.id(), "attempt-key-1");
+        assertEquals("attempt-key-1", service.getCart(cart.id()).checkoutIdempotencyKey());
+        CheckoutPlan resumed = service.resumeCheckout(cart.id(), "attempt-key-1");
+        assertEquals(first.sellerOrders(), resumed.sellerOrders());
+        assertThrows(IllegalArgumentException.class,
+                () -> service.resumeCheckout(cart.id(), "different-key"));
+
+        service.completeCheckout(cart.id());
+        CheckoutPlan replay = service.replayCheckoutPlan(cart.id(), "attempt-key-1");
+        assertEquals(first.sellerOrders(), replay.sellerOrders());
+        assertThrows(IllegalArgumentException.class,
+                () -> service.replayCheckoutPlan(cart.id(), "different-key"));
+    }
+
+    @Test
     void cartMutationsUseTrustedTenantBuyerAndOptimisticVersion() {
         InMemoryCarts repository = new InMemoryCarts();
         MarketplaceCartApplicationService owner = service(repository, "tenant-a", "buyer-a");
