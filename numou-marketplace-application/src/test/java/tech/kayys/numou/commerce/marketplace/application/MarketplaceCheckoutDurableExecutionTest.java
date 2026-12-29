@@ -29,6 +29,8 @@ class MarketplaceCheckoutDurableExecutionTest {
         CheckoutPricingPort pricing = pricing();
         CheckoutInventoryReservationPort inventory = request -> {
             inventoryKeys.add(request.idempotencyKey());
+            assertEquals("product-a", request.lines().getFirst().productId());
+            assertEquals("EA", request.lines().getFirst().unit());
             return new CheckoutInventoryReservationPort.Reservation(
                     "reservation-stable", "RESERVED", NOW.plusSeconds(300));
         };
