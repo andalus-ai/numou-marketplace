@@ -96,7 +96,8 @@ public final class MarketplaceCartApplicationService {
     }
 
     private Instant laterThan(Instant previous) {
-        Instant candidate = clock.instant().isAfter(previous) ? clock.instant() : previous;
+        Instant now = clock.instant();
+        Instant candidate = now.isAfter(previous) ? now : previous;
         // PostgreSQL TIMESTAMPTZ stores microsecond precision; CAS timestamps must advance
         // by at least one persisted unit, not merely one nanosecond.
         candidate = candidate.truncatedTo(java.time.temporal.ChronoUnit.MICROS);
