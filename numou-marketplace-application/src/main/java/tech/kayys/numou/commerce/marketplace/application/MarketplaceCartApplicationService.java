@@ -7,7 +7,6 @@ import tech.kayys.numou.commerce.marketplace.domain.CheckoutPlan;
 import tech.kayys.numou.commerce.marketplace.domain.MarketplaceCart;
 import tech.kayys.numou.commerce.marketplace.domain.MarketplaceCartLine;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -90,9 +89,8 @@ public final class MarketplaceCartApplicationService {
     }
 
     private static CheckoutPlan createPlan(MarketplaceCart cart, String tenantId) {
-        return cart.createCheckoutPlan(sellerId -> UUID.nameUUIDFromBytes(
-                ("marketplace-seller-order:v1:" + tenantId + ":" + cart.id() + ":" + sellerId)
-                        .getBytes(StandardCharsets.UTF_8)));
+        return cart.createCheckoutPlan(
+                sellerId -> MarketplaceSellerOrderIdFactory.forSeller(tenantId, cart.id(), sellerId));
     }
 
     public MarketplaceCart abandon(UUID cartId) {
