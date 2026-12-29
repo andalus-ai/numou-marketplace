@@ -143,6 +143,87 @@ class MarketplaceCheckoutDurableExecutionTest {
     }
 
     @Test
+    void durableCheckoutCarriesExactConfigurationReferenceIntoSellerOrderSnapshot() {
+        UUID listing = UUID.randomUUID();
+        UUID cartId = UUID.randomUUID();
+        UUID sellerOrderId = UUID.randomUUID();
+        MarketplaceCartLine cartLine = new MarketplaceCartLine(
+                listing, "offering-a", "seller-a", "price-quote-a", 1, "configuration-immutable-42");
+        CheckoutPlan plan = new CheckoutPlan(cartId, "tenant-a", "buyer-a",
+                List.of(new SellerOrderDraft(sellerOrderId, "seller-a", List.of(cartLine))));
+        InMemoryProgress progress = new InMemoryProgress();
+        CheckoutPricingPort pricing = new CheckoutPricingPort() {
+            private CheckoutPriceQuote stored;
+            @Override public CheckoutPriceQuote resolveQuote(String tenant, String buyer, UUID cart,
+                    List<CheckoutPriceLineRequest> lines) {
+                throw new AssertionError("durable path must use attempt-aware quote resolution");
+            }
+            @Override public CheckoutPriceQuote resolveOrGetQuote(String tenant, String buyer, UUID cart,
+                    UUID attempt, String key, List<CheckoutPriceLineRequest> lines) {
+                assertEquals("configuration-immutable-42", lines.getFirst().configurationRef());
+                stored = new CheckoutPriceQuote("durable-quote-config", "IDR", NOW.plusSeconds(120),
+                        List.of(new PricedCheckoutLine(listing, "offering-a", "seller-a", "price-quote-a",
+                                "product-a", "Configured item", BigDecimal.ONE, "EA",
+                                new BigDecimal("15000"), "IDR", "configuration-immutable-42")));
+                return stored;
+            }
+            @Override public Optional<CheckoutPriceQuote> findQuote(String tenant, String buyer, String quoteId) {
+                return Optional.ofNullable(stored);
+            }
+        };
+        CheckoutInventoryReservationPort inventory = request ->
+                new CheckoutInventoryReservationPort.Reservation("reservation-config", "RESERVED", NOW.plusSeconds(300));
+        List<MarketplaceOrderLine> persistedLines = new ArrayList<>();
+        CheckoutSellerOrderPort orders = command -> {
+            persistedLines.addAll(command.lines());
+            return new CheckoutExecutionResult.SellerOrderReference(
+                    command.sellerOrderId(), command.sellerPartyId(), "configured-order");
+        };
+        MarketplaceCheckoutExecutionCoordinator coordinator = coordinator(pricing, inventory, orders, progress);
+
+        coordinator.execute("tenant-a", "buyer-a", plan, ATTEMPT, LEASE);
+
+        assertEquals(1, persistedLines.size());
+        assertEquals("configuration-immutable-42", persistedLines.getFirst().configurationRef());
+    }
+
+    @Test
+    void rejectsPricingQuoteThatDoesNotMatchSelectedConfigurationReference() {
+        UUID listing = UUID.randomUUID();
+        UUID cartId = UUID.randomUUID();
+        MarketplaceCartLine line = new MarketplaceCartLine(
+                listing, "offering-a", "seller-a", "price-quote-a", 1, "configuration-expected");
+        CheckoutPlan plan = new CheckoutPlan(cartId, "tenant-a", "buyer-a",
+                List.of(new SellerOrderDraft(UUID.randomUUID(), "seller-a", List.of(line))));
+        CheckoutPricingPort pricing = new CheckoutPricingPort() {
+            @Override public CheckoutPriceQuote resolveQuote(String tenant, String buyer, UUID cart,
+                    List<CheckoutPriceLineRequest> lines) {
+                throw new AssertionError("durable path must use attempt-aware quote resolution");
+            }
+            @Override public CheckoutPriceQuote resolveOrGetQuote(String tenant, String buyer, UUID cart,
+                    UUID attempt, String key, List<CheckoutPriceLineRequest> lines) {
+                return new CheckoutPriceQuote("quote-config-mismatch", "IDR", NOW.plusSeconds(120),
+                        List.of(new PricedCheckoutLine(listing, "offering-a", "seller-a", "price-quote-a",
+                                "product-a", "Configured item", BigDecimal.ONE, "EA",
+                                new BigDecimal("15000"), "IDR", "configuration-other")));
+            }
+        };
+        CheckoutInventoryReservationPort inventory = request -> {
+            fail("Inventory must not be called when Pricing changed the selected configuration");
+            return null;
+        };
+        CheckoutSellerOrderPort orders = command -> {
+            fail("Order must not be created for a mismatched configuration");
+            return null;
+        };
+        MarketplaceCheckoutExecutionCoordinator coordinator = coordinator(pricing, inventory, orders,
+                new InMemoryProgress());
+
+        assertThrows(IllegalStateException.class,
+                () -> coordinator.execute("tenant-a", "buyer-a", plan, ATTEMPT, LEASE));
+    }
+
+    @Test
     void staleLeaseCannotPersistAReservationCheckpoint() {
         UUID listing = UUID.randomUUID();
         CheckoutPlan plan = plan(listing);

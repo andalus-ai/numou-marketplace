@@ -95,6 +95,32 @@ class JdbcMarketplaceOrderRepositoryTest {
     }
 
     @Test
+    void configuredLineReferenceRoundTripsAndParticipatesInOrderFingerprint() {
+        MarketplaceOrderLine configuredLine = new MarketplaceOrderLine(
+                "configured-line", "product-1", "offering-1", "seller-1", "Configured item",
+                new BigDecimal("1"), "EA", new BigDecimal("15000"), "IDR", "configuration-immutable-42");
+        MarketplaceOrder proposed = MarketplaceOrder.create(UUID.randomUUID(), "tenant-a", "buyer-a",
+                List.of(configuredLine), "IDR", Instant.parse("2026-12-25T00:00:00Z"));
+        String fingerprint = MarketplaceOrderRequestFingerprint.calculate(
+                proposed.tenantId(), proposed.buyerId(), proposed.currency(), proposed.lines());
+
+        repository.createOrGet("tenant-a", "configured-order-key", fingerprint, proposed);
+        MarketplaceOrder loaded = repository.findByTenantAndId("tenant-a", proposed.id()).orElseThrow();
+
+        assertEquals("configuration-immutable-42", loaded.lines().getFirst().configurationRef());
+
+        MarketplaceOrderLine changedLine = new MarketplaceOrderLine(
+                "configured-line", "product-1", "offering-1", "seller-1", "Configured item",
+                new BigDecimal("1"), "EA", new BigDecimal("15000"), "IDR", "configuration-immutable-43");
+        MarketplaceOrder changed = MarketplaceOrder.create(UUID.randomUUID(), "tenant-a", "buyer-a",
+                List.of(changedLine), "IDR", Instant.parse("2026-12-25T00:00:00Z"));
+        String changedFingerprint = MarketplaceOrderRequestFingerprint.calculate(
+                changed.tenantId(), changed.buyerId(), changed.currency(), changed.lines());
+        assertThrows(MarketplaceOrderIdempotencyConflictException.class,
+                () -> repository.createOrGet("tenant-a", "configured-order-key", changedFingerprint, changed));
+    }
+
+    @Test
     void checkoutReferencesRoundTripAndAreBoundToIdempotencyFingerprint() {
         UUID plannedId = UUID.randomUUID();
         MarketplaceOrder proposed = MarketplaceOrder.createForCheckout(

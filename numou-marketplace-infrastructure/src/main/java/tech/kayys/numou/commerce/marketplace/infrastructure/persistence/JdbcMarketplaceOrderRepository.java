@@ -36,8 +36,8 @@ public final class JdbcMarketplaceOrderRepository implements MarketplaceOrderRep
         String lineSql = """
                 INSERT INTO marketplace_order_line
                     (tenant_id, order_id, line_index, line_id, product_id, offering_id,
-                     seller_id, description, quantity, unit, unit_price, currency)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     seller_id, description, quantity, unit, unit_price, currency, configuration_ref)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """;
         try (Connection c = dataSource.getConnection()) {
             c.setAutoCommit(false);
@@ -71,6 +71,7 @@ public final class JdbcMarketplaceOrderRepository implements MarketplaceOrderRep
                         s.setString(10, line.unit());
                         s.setBigDecimal(11, line.unitPrice());
                         s.setString(12, line.currency());
+                        s.setString(13, line.configurationRef());
                         s.addBatch();
                     }
                     s.executeBatch();
@@ -179,8 +180,8 @@ public final class JdbcMarketplaceOrderRepository implements MarketplaceOrderRep
         try (PreparedStatement s = c.prepareStatement("""
                 INSERT INTO marketplace_order_line
                     (tenant_id, order_id, line_index, line_id, product_id, offering_id,
-                     seller_id, description, quantity, unit, unit_price, currency)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                     seller_id, description, quantity, unit, unit_price, currency, configuration_ref)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """)) {
             for (int i = 0; i < order.lines().size(); i++) {
                 MarketplaceOrderLine line = order.lines().get(i);
@@ -189,7 +190,7 @@ public final class JdbcMarketplaceOrderRepository implements MarketplaceOrderRep
                 s.setString(6, line.offeringId()); s.setString(7, line.sellerId());
                 s.setString(8, line.description()); s.setBigDecimal(9, line.quantity());
                 s.setString(10, line.unit()); s.setBigDecimal(11, line.unitPrice());
-                s.setString(12, line.currency()); s.addBatch();
+                s.setString(12, line.currency()); s.setString(13, line.configurationRef()); s.addBatch();
             }
             s.executeBatch();
         }
@@ -260,7 +261,7 @@ public final class JdbcMarketplaceOrderRepository implements MarketplaceOrderRep
     private List<MarketplaceOrderLine> loadLines(Connection c, String tenantId, UUID orderId) throws SQLException {
         String sql = """
                 SELECT line_id, product_id, offering_id, seller_id, description, quantity,
-                       unit, unit_price, currency
+                       unit, unit_price, currency, configuration_ref
                   FROM marketplace_order_line
                  WHERE tenant_id = ? AND order_id = ?
                  ORDER BY line_index
@@ -273,7 +274,8 @@ public final class JdbcMarketplaceOrderRepository implements MarketplaceOrderRep
                 while (r.next()) lines.add(new MarketplaceOrderLine(
                         r.getString("line_id"), r.getString("product_id"), r.getString("offering_id"),
                         r.getString("seller_id"), r.getString("description"), r.getBigDecimal("quantity"),
-                        r.getString("unit"), r.getBigDecimal("unit_price"), r.getString("currency")));
+                        r.getString("unit"), r.getBigDecimal("unit_price"), r.getString("currency"),
+                        r.getString("configuration_ref")));
             }
         }
         return List.copyOf(lines);
