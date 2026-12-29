@@ -33,9 +33,7 @@ class MarketplaceCartApplicationServiceTest {
         assertEquals("configuration-42", persisted.lines().getFirst().configurationRef());
         assertEquals(2, plan.sellerOrders().size());
 
-        CheckoutPlan replayPlan = persisted.createCheckoutPlan(seller -> UUID.nameUUIDFromBytes(
-                ("marketplace-seller-order:v1:tenant-a:" + persisted.id() + ":" + seller)
-                        .getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        CheckoutPlan replayPlan = service.resumeCheckout(created.id());
         assertEquals(plan.sellerOrders().stream().map(SellerOrderDraft::orderId).toList(),
                 replayPlan.sellerOrders().stream().map(SellerOrderDraft::orderId).toList());
     }
@@ -70,7 +68,8 @@ class MarketplaceCartApplicationServiceTest {
         MarketplaceCart completed = service.completeCheckout(cart.id());
 
         assertEquals(MarketplaceCartStatus.CHECKED_OUT, completed.status());
-        assertThrows(IllegalStateException.class, () -> service.completeCheckout(cart.id()));
+        assertEquals(completed, service.completeCheckout(cart.id()));
+        assertThrows(IllegalStateException.class, () -> service.resumeCheckout(cart.id()));
     }
 
     @Test
