@@ -61,6 +61,8 @@ class CheckoutAttemptOutboxIntegrationTest {
         Instant now = Instant.parse("2026-12-29T14:00:00Z");
         CheckoutAttempt created = attempt(now);
         attempts.createOrLoad(created);
+        attempts.createOrLoad(created);
+        assertEquals(1, countEvents(created.id()), "idempotent create-or-load must not duplicate STARTED");
 
         var claim = leases.claimAttempt("worker-a", created.tenantId(), created.id(),
                 now.plusSeconds(1), now.plusSeconds(31), 3).orElseThrow();
