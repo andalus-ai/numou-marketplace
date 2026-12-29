@@ -26,6 +26,20 @@ Event IDs are deterministic from attempt ID + attempt version + event type. Repe
 
 The existing outbox dispatcher remains responsible for leasing, publishing, retrying, and marking these events. Consumers must be idempotent by event ID and validate the versioned envelope.
 
+## Seller-partition events
+
+The seller checkpoint repository also emits its own versioned aggregate events:
+
+| Event | Transition |
+|---|---|
+| `marketplace.checkout-seller-progress.quoted.v1` | First durable quote checkpoint for a seller partition |
+| `marketplace.checkout-seller-progress.reserved.v1` | Inventory reservation reference persisted |
+| `marketplace.checkout-seller-progress.order-created.v1` | Seller-order create-or-get result checkpointed |
+
+These events use aggregate type `marketplace-checkout-seller-progress` and the progress UUID as aggregate ID. Payload schema version 1 carries attempt/cart/seller-order references, seller party, Pricing quote reference, Inventory reservation reference, status, and version. Creation replay does not duplicate QUOTED; stale lease/version writes do not append events.
+
+The seller checkpoint transition and its outbox append share one PostgreSQL transaction. A failed outbox append rolls back the checkpoint update. The parent attempt lifecycle stream remains separate and can be correlated through checkoutAttemptId.
+
 ## Scope
 
-Seller-partition checkpoints are still persisted separately under the same attempt lease. This event stream describes the parent checkout-attempt lifecycle; it is not a substitute for per-seller progress events or the downstream Pricing, Inventory, and Order domain events.
+These Marketplace events are orchestration/audit signals, not replacements for downstream Pricing, Inventory, and Order domain events.
