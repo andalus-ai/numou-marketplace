@@ -105,7 +105,7 @@ class JdbcCheckoutSellerProgressRepositoryTest {
         createAttempt(attempt);
         var first = leases.claimAttempt("worker-a", "tenant-a", attempt.id(),
                 now, now.plusSeconds(10), 3).orElseThrow();
-        var quoted = progress.createOrLoad(quoted(attempt, "quote-1", now));
+        var quoted = progress.createOrLoad(quoted(attempt, UUID.randomUUID(), "quote-1", now));
         var reserved = quoted.reserved("reservation-1", now.plusSeconds(1));
 
         assertThrows(MarketplaceOptimisticLockException.class,
