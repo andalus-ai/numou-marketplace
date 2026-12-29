@@ -11,6 +11,11 @@ class MarketplaceEventContractTest {
     void acceptsKnownVersionOneEventTypes() {
         assertEquals(1, MarketplaceEventContract.requireSupportedVersion("marketplace.listing.published.v1"));
         assertEquals(1, MarketplaceEventContract.requireSupportedVersion("marketplace.storefront.activated.v1"));
+        assertEquals(1, MarketplaceEventContract.requireSupportedVersion("marketplace.checkout-attempt.started.v1"));
+        assertEquals(1, MarketplaceEventContract.requireSupportedVersion("marketplace.checkout-attempt.retried.v1"));
+        assertEquals(1, MarketplaceEventContract.requireSupportedVersion("marketplace.checkout-attempt.orders-created.v1"));
+        assertEquals(1, MarketplaceEventContract.requireSupportedVersion("marketplace.checkout-attempt.completed.v1"));
+        assertEquals(1, MarketplaceEventContract.requireSupportedVersion("marketplace.checkout-attempt.failed.v1"));
     }
 
     @Test
