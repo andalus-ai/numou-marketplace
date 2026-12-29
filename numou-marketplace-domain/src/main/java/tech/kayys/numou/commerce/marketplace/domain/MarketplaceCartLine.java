@@ -5,14 +5,22 @@ import java.util.UUID;
 
 /**
  * A buyer's selection references canonical listing, offering, seller, and pricing quote.
- * Price calculation and inventory availability remain owned by their respective capabilities.
+ * Configuration is an opaque immutable reference owned by the Configuration capability;
+ * Marketplace stores the reference, never a duplicate option/specification aggregate.
  */
 public record MarketplaceCartLine(
         UUID listingId,
         String offeringId,
         String sellerPartyId,
         String priceQuoteId,
-        int quantity) {
+        int quantity,
+        String configurationRef) {
+
+    /** Backwards-compatible constructor for simple/non-configurable offerings. */
+    public MarketplaceCartLine(UUID listingId, String offeringId, String sellerPartyId,
+                               String priceQuoteId, int quantity) {
+        this(listingId, offeringId, sellerPartyId, priceQuoteId, quantity, null);
+    }
 
     public MarketplaceCartLine {
         Objects.requireNonNull(listingId, "listingId is required");
@@ -20,14 +28,22 @@ public record MarketplaceCartLine(
         sellerPartyId = required(sellerPartyId, "sellerPartyId");
         priceQuoteId = required(priceQuoteId, "priceQuoteId");
         if (quantity < 1) throw new IllegalArgumentException("quantity must be positive");
+        configurationRef = optional(configurationRef, "configurationRef");
     }
 
     public MarketplaceCartLine withQuantity(int nextQuantity) {
-        return new MarketplaceCartLine(listingId, offeringId, sellerPartyId, priceQuoteId, nextQuantity);
+        return new MarketplaceCartLine(listingId, offeringId, sellerPartyId, priceQuoteId,
+                nextQuantity, configurationRef);
     }
 
     private static String required(String value, String name) {
         if (value == null || value.isBlank()) throw new IllegalArgumentException(name + " is required");
+        return value.trim();
+    }
+
+    private static String optional(String value, String name) {
+        if (value == null) return null;
+        if (value.isBlank()) throw new IllegalArgumentException(name + " cannot be blank");
         return value.trim();
     }
 }
