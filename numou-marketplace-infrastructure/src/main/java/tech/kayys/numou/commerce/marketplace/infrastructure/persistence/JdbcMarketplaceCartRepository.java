@@ -54,6 +54,8 @@ public final class JdbcMarketplaceCartRepository implements MarketplaceCartRepos
     @Override
     public MarketplaceCart save(MarketplaceCart cart, Instant expectedUpdatedAt) {
         Objects.requireNonNull(cart, "cart is required");
+        if (expectedUpdatedAt != null && !cart.updatedAt().isAfter(expectedUpdatedAt))
+            throw new IllegalArgumentException("updatedAt must advance beyond expectedUpdatedAt");
         try (Connection c = dataSource.getConnection()) {
             c.setAutoCommit(false);
             try {
