@@ -77,7 +77,8 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
                     lease_attempt_count = lease_attempt_count + 1,
                     status = CASE WHEN status = 'FAILED' THEN 'STARTED' ELSE status END,
                     version = version + CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END,
-                    failure_code = NULL, failure_message = NULL
+                    failure_code = NULL, failure_message = NULL,
+                    updated_at = CASE WHEN status = 'FAILED' THEN ? ELSE updated_at END
                 WHERE tenant_id = ? AND id = ?
                   AND status IN ('STARTED', 'ORDERS_CREATED', 'FAILED')
                   AND lease_attempt_count < ?
@@ -88,8 +89,9 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
             c.setAutoCommit(false);
             try {
                 String previousStatus;
+                Instant previousUpdatedAt;
                 try (PreparedStatement lock = c.prepareStatement("""
-                        SELECT status FROM marketplace_checkout_attempt
+                        SELECT status, updated_at FROM marketplace_checkout_attempt
                         WHERE tenant_id = ? AND id = ? FOR UPDATE
                         """)) {
                     lock.setString(1, tenant);
@@ -100,16 +102,19 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
                             return Optional.empty();
                         }
                         previousStatus = r.getString("status");
+                        previousUpdatedAt = r.getTimestamp("updated_at").toInstant();
                     }
                 }
+                Instant retryAt = laterThan(previousUpdatedAt, now);
                 try (PreparedStatement s = c.prepareStatement(sql)) {
                     s.setString(1, owner);
                     s.setObject(2, token);
                     s.setTimestamp(3, Timestamp.from(leaseUntil));
-                    s.setString(4, tenant);
-                    s.setObject(5, attemptId);
-                    s.setInt(6, maxAttempts);
-                    s.setTimestamp(7, Timestamp.from(now));
+                    s.setTimestamp(4, Timestamp.from(retryAt));
+                    s.setString(5, tenant);
+                    s.setObject(6, attemptId);
+                    s.setInt(7, maxAttempts);
+                    s.setTimestamp(8, Timestamp.from(now));
                     try (ResultSet r = s.executeQuery()) {
                         if (!r.next()) {
                             c.commit();
@@ -237,6 +242,12 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
                 CheckoutAttemptStatus.valueOf(r.getString("status")), r.getLong("version"),
                 r.getString("result"), r.getString("failure_code"), r.getString("failure_message"),
                 r.getTimestamp("created_at").toInstant(), r.getTimestamp("updated_at").toInstant());
+    }
+
+    private static Instant laterThan(Instant previous, Instant requested) {
+        Instant candidate = (requested.isAfter(previous) ? requested : previous)
+                .truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        return candidate.isAfter(previous) ? candidate : previous.plusNanos(1_000);
     }
 
     private static void validateWindow(Instant now, Instant until) {
