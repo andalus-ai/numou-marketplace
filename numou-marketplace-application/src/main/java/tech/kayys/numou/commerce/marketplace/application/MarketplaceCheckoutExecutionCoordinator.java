@@ -64,7 +64,7 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
         List<CheckoutPricingPort.CheckoutPriceLineRequest> requested = plan.sellerOrders().stream()
                 .flatMap(order -> order.lines().stream())
                 .map(line -> new CheckoutPricingPort.CheckoutPriceLineRequest(line.listingId(),
-                        line.offeringId(), line.sellerPartyId(), line.priceQuoteId(), line.quantity()))
+                        line.offeringId(), line.sellerPartyId(), line.priceQuoteId(), line.quantity(), line.configurationRef()))
                 .toList();
         CheckoutPricingPort.CheckoutPriceQuote quote = Objects.requireNonNull(
                 pricing.resolveQuote(tenantId, buyerPartyId, plan.cartId(), requested),
@@ -275,6 +275,7 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
                     || !source.offeringId().equals(line.offeringId())
                     || !source.sellerPartyId().equals(line.sellerPartyId())
                     || !source.quoteId().equals(line.priceQuoteId())
+                    || !Objects.equals(source.configurationRef(), line.configurationRef())
                     || line.quantity() == null
                     || BigDecimal.valueOf(source.quantity()).compareTo(line.quantity()) != 0
                     || line.unitPrice() == null || line.unitPrice().signum() < 0
@@ -291,7 +292,7 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
         if (priced == null) throw new IllegalStateException("Pricing quote omitted a cart line");
         return new MarketplaceOrderLine(source.listingId().toString(), priced.productId(),
                 source.offeringId(), source.sellerPartyId(), priced.description(),
-                priced.quantity(), priced.unit(), priced.unitPrice(), currency);
+                priced.quantity(), priced.unit(), priced.unitPrice(), currency, priced.configurationRef());
     }
 
     private static String idempotencyKey(String tenantId, UUID cartId, UUID orderId, String operation) {
