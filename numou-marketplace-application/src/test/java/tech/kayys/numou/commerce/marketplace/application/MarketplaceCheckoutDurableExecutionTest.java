@@ -122,7 +122,7 @@ class MarketplaceCheckoutDurableExecutionTest {
         };
         MarketplaceCheckoutExecutionCoordinator coordinator = coordinator(pricing(), inventory, orders, progress);
 
-        assertThrows(MarketplaceOptimisticLockException.class,
+        assertThrows(IllegalStateException.class,
                 () -> coordinator.execute("tenant-a", "buyer-a", plan, ATTEMPT, LEASE));
         assertEquals(1, inventoryCalls[0]);
         assertEquals(CheckoutSellerProgressStatus.QUOTED,
@@ -137,10 +137,10 @@ class MarketplaceCheckoutDurableExecutionTest {
     }
 
     private static CheckoutPricingPort pricing() {
-        Map<String, CheckoutPriceQuote> snapshots = new HashMap<>();
+        Map<String, CheckoutPricingPort.CheckoutPriceQuote> snapshots = new HashMap<>();
         return new CheckoutPricingPort() {
-            private CheckoutPriceQuote resolve(List<CheckoutPriceLineRequest> lines) {
-                CheckoutPriceQuote result = quote(lines.getFirst().listingId());
+            private CheckoutPricingPort.CheckoutPriceQuote resolve(List<CheckoutPriceLineRequest> lines) {
+                CheckoutPricingPort.CheckoutPriceQuote result = quote(lines.getFirst().listingId());
                 snapshots.put(result.quoteId(), result);
                 return result;
             }
@@ -190,10 +190,10 @@ class MarketplaceCheckoutDurableExecutionTest {
         @Override public CheckoutSellerProgress saveUnderLease(CheckoutSellerProgress progress,
                 long expectedVersion, UUID leaseToken, Instant now) {
             if (rejectWrites || !LEASE.equals(leaseToken))
-                throw new MarketplaceOptimisticLockException("lease lost");
+                throw new IllegalStateException("lease lost");
             CheckoutSellerProgress current = records.get(progress.sellerOrderId());
             if (current == null || current.version() != expectedVersion)
-                throw new MarketplaceOptimisticLockException("stale progress version");
+                throw new IllegalStateException("stale progress version");
             records.put(progress.sellerOrderId(), progress);
             return progress;
         }
