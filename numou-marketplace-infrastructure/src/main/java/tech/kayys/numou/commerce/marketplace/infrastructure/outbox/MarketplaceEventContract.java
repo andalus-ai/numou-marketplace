@@ -20,7 +20,10 @@ public final class MarketplaceEventContract {
             Map.entry("marketplace.checkout-attempt.retried", 1),
             Map.entry("marketplace.checkout-attempt.orders-created", 1),
             Map.entry("marketplace.checkout-attempt.completed", 1),
-            Map.entry("marketplace.checkout-attempt.failed", 1));
+            Map.entry("marketplace.checkout-attempt.failed", 1),
+            Map.entry("marketplace.checkout-seller-progress.quoted", 1),
+            Map.entry("marketplace.checkout-seller-progress.reserved", 1),
+            Map.entry("marketplace.checkout-seller-progress.order-created", 1));
 
     private MarketplaceEventContract() {}
 
