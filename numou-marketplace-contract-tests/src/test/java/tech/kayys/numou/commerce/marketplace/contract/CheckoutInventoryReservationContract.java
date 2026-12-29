@@ -20,7 +20,7 @@ public abstract class CheckoutInventoryReservationContract {
                 tenantId, "buyer-contract", UUID.fromString("10000000-0000-0000-0000-000000000001"),
                 UUID.fromString("20000000-0000-0000-0000-000000000001"), "seller-contract",
                 idempotencyKey, List.of(new CheckoutInventoryReservationPort.ReservationLine(
-                        "offering-contract", quantity)));
+                        "product-contract", "offering-contract", quantity, "EA")));
     }
 
     @Test
