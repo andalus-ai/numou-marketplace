@@ -10,8 +10,9 @@ import java.util.UUID;
  * Authoritative immutable checkout quote boundary supplied by Pricing.
  * Implementations of the durable methods must atomically bind the complete request to the
  * tenant + buyer + attempt-scoped idempotency key and return the original quote on replay.
- * A non-null configurationRef must resolve to the exact completed configuration selected
- * for this cart line; Pricing/Configuration adapters must validate tenant and product scope.
+ * A non-null configurationRef must resolve to the exact immutable, completed configuration
+ * snapshot selected for this cart line. Adapters must validate tenant, buyer, offering,
+ * canonical product, and configuration status; quote results must echo the same reference.
  */
 public interface CheckoutPricingPort {
     /** Legacy quote resolution retained for non-durable checkout integrations. */
