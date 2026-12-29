@@ -62,6 +62,20 @@ class MarketplaceCartCheckoutAttemptServiceTest {
     }
 
     @Test
+    void incompleteSellerResultNeverMarksCartCheckedOut() {
+        Fixture f = new Fixture();
+        f.attempts.returnIncomplete = true;
+
+        assertThrows(IllegalStateException.class,
+                () -> f.checkout.checkout(f.cart.id(), "checkout-key"));
+        assertEquals(MarketplaceCartStatus.CHECKOUT_PENDING, f.carts.getCart(f.cart.id()).status());
+
+        f.attempts.returnIncomplete = false;
+        f.checkout.checkout(f.cart.id(), "checkout-key");
+        assertEquals(MarketplaceCartStatus.CHECKED_OUT, f.carts.getCart(f.cart.id()).status());
+    }
+
+    @Test
     void differentKeyCannotTakeOverPendingCheckout() {
         Fixture f = new Fixture();
         f.attempts.failNext = true;
@@ -95,6 +109,7 @@ class MarketplaceCartCheckoutAttemptServiceTest {
         final List<CheckoutPlan> plans = new ArrayList<>();
         final List<String> keys = new ArrayList<>();
         boolean failNext;
+        boolean returnIncomplete;
         int executions;
 
         @Override public CheckoutExecutionResult checkout(CheckoutPlan plan, String idempotencyKey) {
@@ -107,10 +122,12 @@ class MarketplaceCartCheckoutAttemptServiceTest {
                 throw new IllegalStateException("simulated attempt failure");
             }
             executions++;
-            CheckoutExecutionResult result = new CheckoutExecutionResult(plan.sellerOrders().stream()
+            List<CheckoutExecutionResult.SellerOrderReference> refs = plan.sellerOrders().stream()
                     .map(order -> new CheckoutExecutionResult.SellerOrderReference(
                             order.orderId(), order.sellerPartyId(), "order-" + order.sellerPartyId()))
-                    .toList());
+                    .toList();
+            if (returnIncomplete) return new CheckoutExecutionResult(List.of(refs.getFirst()));
+            CheckoutExecutionResult result = new CheckoutExecutionResult(refs);
             completed.put(idempotencyKey, result);
             return result;
         }
