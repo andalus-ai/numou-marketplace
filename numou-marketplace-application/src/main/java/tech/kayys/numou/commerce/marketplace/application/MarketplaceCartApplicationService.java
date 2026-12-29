@@ -66,14 +66,32 @@ public final class MarketplaceCartApplicationService {
         MarketplaceCart current = load(tenantId, buyerId, cartId);
         MarketplaceCart pending = current.beginCheckout(laterThan(current.updatedAt()));
         MarketplaceCart saved = carts.save(pending, current.updatedAt());
-        return saved.createCheckoutPlan(sellerId -> UUID.nameUUIDFromBytes(
-                ("marketplace-seller-order:v1:" + tenantId + ":" + saved.id() + ":" + sellerId)
-                        .getBytes(StandardCharsets.UTF_8)));
+        return createPlan(saved, tenantId);
     }
 
-    /** Call only after the durable checkout attempt has completed successfully. */
+    /** Rebuilds the same seller plan from a persisted CHECKOUT_PENDING cart after a process restart. */
+    public CheckoutPlan resumeCheckout(UUID cartId) {
+        String tenantId = tenant();
+        MarketplaceCart pending = load(tenantId, buyer(), cartId);
+        if (pending.status() != tech.kayys.numou.commerce.marketplace.domain.MarketplaceCartStatus.CHECKOUT_PENDING)
+            throw new IllegalStateException("only checkout-pending carts can resume checkout");
+        return createPlan(pending, tenantId);
+    }
+
+    /** Call only after the durable checkout attempt has completed successfully; safe to retry. */
     public MarketplaceCart completeCheckout(UUID cartId) {
-        return update(cartId, current -> current.completeCheckout(laterThan(current.updatedAt())));
+        String tenantId = tenant();
+        MarketplaceCart current = load(tenantId, buyer(), cartId);
+        if (current.status() == tech.kayys.numou.commerce.marketplace.domain.MarketplaceCartStatus.CHECKED_OUT)
+            return current;
+        MarketplaceCart completed = current.completeCheckout(laterThan(current.updatedAt()));
+        return carts.save(completed, current.updatedAt());
+    }
+
+    private static CheckoutPlan createPlan(MarketplaceCart cart, String tenantId) {
+        return cart.createCheckoutPlan(sellerId -> UUID.nameUUIDFromBytes(
+                ("marketplace-seller-order:v1:" + tenantId + ":" + cart.id() + ":" + sellerId)
+                        .getBytes(StandardCharsets.UTF_8)));
     }
 
     public MarketplaceCart abandon(UUID cartId) {
