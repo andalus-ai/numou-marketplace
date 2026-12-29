@@ -58,7 +58,8 @@ public final class MarketplaceCheckoutRecoveryService {
             CheckoutPlan plan = Objects.requireNonNull(codec.decodePlan(claimedAttempt.checkoutPlanJson()));
             Callable<CheckoutExecutionResult> operation = () -> {
                 CheckoutExecutionResult result = execution.execute(
-                        claimedAttempt.tenantId(), claimedAttempt.buyerPartyId(), plan, claimedAttempt.id());
+                        claimedAttempt.tenantId(), claimedAttempt.buyerPartyId(), plan,
+                        claimedAttempt.id(), claim.leaseToken());
                 validateResult(plan, result);
                 return result;
             };
