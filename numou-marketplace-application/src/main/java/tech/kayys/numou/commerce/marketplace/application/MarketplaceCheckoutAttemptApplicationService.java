@@ -144,7 +144,9 @@ public final class MarketplaceCheckoutAttemptApplicationService implements Marke
 
     private Instant laterThan(Instant previous) {
         Instant now = clock.instant();
-        return now.isAfter(previous) ? now : previous.plusNanos(1);
+        Instant candidate = (now.isAfter(previous) ? now : previous)
+                .truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        return candidate.isAfter(previous) ? candidate : previous.plusNanos(1_000);
     }
 
     private static String required(String value, String source) {
