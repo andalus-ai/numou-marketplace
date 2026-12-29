@@ -188,6 +188,42 @@ class MarketplaceCheckoutDurableExecutionTest {
     }
 
     @Test
+    void rejectsPricingQuoteThatDoesNotMatchSelectedConfigurationReference() {
+        UUID listing = UUID.randomUUID();
+        UUID cartId = UUID.randomUUID();
+        MarketplaceCartLine line = new MarketplaceCartLine(
+                listing, "offering-a", "seller-a", "price-quote-a", 1, "configuration-expected");
+        CheckoutPlan plan = new CheckoutPlan(cartId, "tenant-a", "buyer-a",
+                List.of(new SellerOrderDraft(UUID.randomUUID(), "seller-a", List.of(line))));
+        CheckoutPricingPort pricing = new CheckoutPricingPort() {
+            @Override public CheckoutPriceQuote resolveQuote(String tenant, String buyer, UUID cart,
+                    List<CheckoutPriceLineRequest> lines) {
+                throw new AssertionError("durable path must use attempt-aware quote resolution");
+            }
+            @Override public CheckoutPriceQuote resolveOrGetQuote(String tenant, String buyer, UUID cart,
+                    UUID attempt, String key, List<CheckoutPriceLineRequest> lines) {
+                return new CheckoutPriceQuote("quote-config-mismatch", "IDR", NOW.plusSeconds(120),
+                        List.of(new PricedCheckoutLine(listing, "offering-a", "seller-a", "price-quote-a",
+                                "product-a", "Configured item", BigDecimal.ONE, "EA",
+                                new BigDecimal("15000"), "IDR", "configuration-other")));
+            }
+        };
+        CheckoutInventoryReservationPort inventory = request -> {
+            fail("Inventory must not be called when Pricing changed the selected configuration");
+            return null;
+        };
+        CheckoutSellerOrderPort orders = command -> {
+            fail("Order must not be created for a mismatched configuration");
+            return null;
+        };
+        MarketplaceCheckoutExecutionCoordinator coordinator = coordinator(pricing, inventory, orders,
+                new InMemoryProgress());
+
+        assertThrows(IllegalStateException.class,
+                () -> coordinator.execute("tenant-a", "buyer-a", plan, ATTEMPT, LEASE));
+    }
+
+    @Test
     void staleLeaseCannotPersistAReservationCheckpoint() {
         UUID listing = UUID.randomUUID();
         CheckoutPlan plan = plan(listing);
