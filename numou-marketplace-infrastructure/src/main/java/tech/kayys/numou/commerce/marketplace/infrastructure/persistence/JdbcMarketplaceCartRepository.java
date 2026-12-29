@@ -34,8 +34,9 @@ public final class JdbcMarketplaceCartRepository implements MarketplaceCartRepos
             MarketplaceCartStatus status;
             Instant createdAt;
             Instant updatedAt;
+            String checkoutKey;
             String sql = """
-                    SELECT id, tenant_id, buyer_id, status, created_at, updated_at
+                    SELECT id, tenant_id, buyer_id, status, created_at, updated_at, checkout_idempotency_key
                       FROM marketplace_cart
                      WHERE tenant_id = ? AND buyer_id = ? AND id = ?
                     """;
@@ -51,10 +52,12 @@ public final class JdbcMarketplaceCartRepository implements MarketplaceCartRepos
                     status = MarketplaceCartStatus.valueOf(r.getString("status"));
                     createdAt = r.getTimestamp("created_at").toInstant();
                     updatedAt = r.getTimestamp("updated_at").toInstant();
+                    checkoutKey = r.getString("checkout_idempotency_key");
                 }
             }
             List<MarketplaceCartLine> lines = loadLines(c, trustedTenant, trustedBuyer, cartId);
-            return Optional.of(new MarketplaceCart(id, tenant, buyer, lines, status, createdAt, updatedAt));
+            return Optional.of(new MarketplaceCart(id, tenant, buyer, lines, status,
+                    createdAt, updatedAt, checkoutKey));
         } catch (SQLException e) {
             throw new MarketplacePersistenceException("Failed to load marketplace cart", e);
         }
@@ -98,8 +101,9 @@ public final class JdbcMarketplaceCartRepository implements MarketplaceCartRepos
 
     private static void insertHeader(Connection c, MarketplaceCart cart) throws SQLException {
         try (PreparedStatement s = c.prepareStatement("""
-                INSERT INTO marketplace_cart (id, tenant_id, buyer_id, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO marketplace_cart
+                    (id, tenant_id, buyer_id, status, created_at, updated_at, checkout_idempotency_key)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """)) {
             s.setObject(1, cart.id());
             s.setString(2, cart.tenantId());
@@ -107,6 +111,7 @@ public final class JdbcMarketplaceCartRepository implements MarketplaceCartRepos
             s.setString(4, cart.status().name());
             s.setTimestamp(5, Timestamp.from(cart.createdAt()));
             s.setTimestamp(6, Timestamp.from(cart.updatedAt()));
+            s.setString(7, cart.checkoutIdempotencyKey());
             s.executeUpdate();
         }
     }
@@ -115,18 +120,19 @@ public final class JdbcMarketplaceCartRepository implements MarketplaceCartRepos
             throws SQLException {
         String sql = """
                 UPDATE marketplace_cart
-                   SET status = ?, updated_at = ?
+                   SET status = ?, updated_at = ?, checkout_idempotency_key = ?
                  WHERE tenant_id = ? AND buyer_id = ? AND id = ?
                    AND created_at = ? AND updated_at = ?
                 """;
         try (PreparedStatement s = c.prepareStatement(sql)) {
             s.setString(1, cart.status().name());
             s.setTimestamp(2, Timestamp.from(cart.updatedAt()));
-            s.setString(3, cart.tenantId());
-            s.setString(4, cart.buyerPartyId());
-            s.setObject(5, cart.id());
-            s.setTimestamp(6, Timestamp.from(cart.createdAt()));
-            s.setTimestamp(7, Timestamp.from(expectedUpdatedAt));
+            s.setString(3, cart.checkoutIdempotencyKey());
+            s.setString(4, cart.tenantId());
+            s.setString(5, cart.buyerPartyId());
+            s.setObject(6, cart.id());
+            s.setTimestamp(7, Timestamp.from(cart.createdAt()));
+            s.setTimestamp(8, Timestamp.from(expectedUpdatedAt));
             if (s.executeUpdate() != 1)
                 throw new MarketplaceOptimisticLockException(
                         "Marketplace cart changed concurrently or trusted tenant/buyer scope mismatched");
