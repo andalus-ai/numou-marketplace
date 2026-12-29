@@ -33,6 +33,8 @@ public record MarketplaceCart(
         Objects.requireNonNull(createdAt, "createdAt is required");
         Objects.requireNonNull(updatedAt, "updatedAt is required");
         checkoutIdempotencyKey = optional(checkoutIdempotencyKey, "checkoutIdempotencyKey");
+        if (status == MarketplaceCartStatus.ACTIVE && checkoutIdempotencyKey != null)
+            throw new IllegalArgumentException("active carts cannot be bound to a checkout attempt");
         if (updatedAt.isBefore(createdAt)) throw new IllegalArgumentException("updatedAt cannot precede createdAt");
         if (status == MarketplaceCartStatus.CHECKOUT_PENDING || status == MarketplaceCartStatus.CHECKED_OUT) {
             if (lines.isEmpty()) throw new IllegalArgumentException("checkout cart must not be empty");
