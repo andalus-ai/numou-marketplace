@@ -33,6 +33,9 @@ class MarketplaceCheckoutExecutionCoordinatorTest {
         };
         CheckoutInventoryReservationPort inventory = request -> {
             calls.add("reserve:" + request.sellerPartyId());
+            assertEquals(1, request.lines().size());
+            assertTrue(request.lines().get(0).productId().startsWith("product-"));
+            assertEquals("EA", request.lines().get(0).unit());
             return new CheckoutInventoryReservationPort.Reservation(
                     "reservation-" + request.sellerPartyId(), "RESERVED", NOW.plusSeconds(300));
         };
