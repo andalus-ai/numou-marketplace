@@ -3,6 +3,8 @@ package tech.kayys.numou.commerce.marketplace.infrastructure.persistence;
 import tech.kayys.numou.commerce.marketplace.application.port.CheckoutSellerProgressRepository;
 import tech.kayys.numou.commerce.marketplace.domain.CheckoutSellerProgress;
 import tech.kayys.numou.commerce.marketplace.domain.CheckoutSellerProgressStatus;
+import tech.kayys.numou.commerce.marketplace.infrastructure.outbox.CheckoutSellerProgressOutboxEventFactory;
+import tech.kayys.numou.commerce.marketplace.infrastructure.outbox.JdbcMarketplaceOutboxStore;
 
 import javax.sql.DataSource;
 import java.sql.*;
@@ -16,9 +18,11 @@ import java.util.UUID;
 /** PostgreSQL seller-partition checkpoint store with checkout lease fencing. */
 public final class JdbcCheckoutSellerProgressRepository implements CheckoutSellerProgressRepository {
     private final DataSource dataSource;
+    private final JdbcMarketplaceOutboxStore outbox;
 
     public JdbcCheckoutSellerProgressRepository(DataSource dataSource) {
         this.dataSource = Objects.requireNonNull(dataSource);
+        this.outbox = new JdbcMarketplaceOutboxStore(dataSource);
     }
 
     @Override
@@ -34,15 +38,17 @@ public final class JdbcCheckoutSellerProgressRepository implements CheckoutSelle
         try (Connection c = dataSource.getConnection()) {
             c.setAutoCommit(false);
             try {
+                int inserted;
                 try (PreparedStatement s = c.prepareStatement(insertSql)) {
                     bind(s, progress);
-                    s.executeUpdate();
+                    inserted = s.executeUpdate();
                 }
                 CheckoutSellerProgress stored = select(c, progress.tenantId(),
                         progress.checkoutAttemptId(), progress.sellerOrderId());
                 if (stored == null) throw new IllegalStateException("seller progress insert was not observable");
                 if (!sameBinding(stored, progress))
                     throw new IllegalStateException("seller progress key is already bound to a different checkout partition");
+                if (inserted == 1) outbox.append(c, CheckoutSellerProgressOutboxEventFactory.quoted(stored));
                 c.commit();
                 return stored;
             } catch (Exception failure) {
@@ -112,27 +118,38 @@ public final class JdbcCheckoutSellerProgressRepository implements CheckoutSelle
                         AND a.status IN ('STARTED', 'ORDERS_CREATED')
                   )
                 """;
-        try (Connection c = dataSource.getConnection(); PreparedStatement s = c.prepareStatement(sql)) {
-            s.setString(1, progress.inventoryReservationId());
-            s.setString(2, progress.status().name());
-            s.setLong(3, progress.version());
-            s.setTimestamp(4, Timestamp.from(progress.updatedAt()));
-            s.setString(5, progress.tenantId());
-            s.setObject(6, progress.checkoutAttemptId());
-            s.setObject(7, progress.sellerOrderId());
-            s.setObject(8, progress.id());
-            s.setLong(9, expectedVersion);
-            s.setString(10, previousStatus);
-            s.setObject(11, progress.cartId());
-            s.setString(12, progress.sellerPartyId());
-            s.setString(13, progress.pricingQuoteId());
-            s.setString(14, previousStatus.equals("QUOTED") ? null : progress.inventoryReservationId());
-            s.setObject(15, leaseToken);
-            s.setTimestamp(16, Timestamp.from(now));
-            if (s.executeUpdate() != 1)
-                throw new MarketplaceOptimisticLockException(
-                        "seller progress changed, tenant scope mismatched, or checkout lease was lost");
-            return progress;
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            try {
+                try (PreparedStatement s = c.prepareStatement(sql)) {
+                    s.setString(1, progress.inventoryReservationId());
+                    s.setString(2, progress.status().name());
+                    s.setLong(3, progress.version());
+                    s.setTimestamp(4, Timestamp.from(progress.updatedAt()));
+                    s.setString(5, progress.tenantId());
+                    s.setObject(6, progress.checkoutAttemptId());
+                    s.setObject(7, progress.sellerOrderId());
+                    s.setObject(8, progress.id());
+                    s.setLong(9, expectedVersion);
+                    s.setString(10, previousStatus);
+                    s.setObject(11, progress.cartId());
+                    s.setString(12, progress.sellerPartyId());
+                    s.setString(13, progress.pricingQuoteId());
+                    s.setString(14, previousStatus.equals("QUOTED") ? null : progress.inventoryReservationId());
+                    s.setObject(15, leaseToken);
+                    s.setTimestamp(16, Timestamp.from(now));
+                    if (s.executeUpdate() != 1)
+                        throw new MarketplaceOptimisticLockException(
+                                "seller progress changed, tenant scope mismatched, or checkout lease was lost");
+                }
+                outbox.append(c, CheckoutSellerProgressOutboxEventFactory.changed(progress));
+                c.commit();
+                return progress;
+            } catch (Exception failure) {
+                try { c.rollback(); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
+                if (failure instanceof RuntimeException runtime) throw runtime;
+                throw new IllegalStateException("could not update seller checkout progress", failure);
+            }
         } catch (SQLException e) {
             throw new IllegalStateException("could not update seller checkout progress", e);
         }
