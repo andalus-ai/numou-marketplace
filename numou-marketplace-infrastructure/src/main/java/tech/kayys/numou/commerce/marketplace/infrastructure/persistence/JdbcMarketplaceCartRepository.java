@@ -24,28 +24,37 @@ public final class JdbcMarketplaceCartRepository implements MarketplaceCartRepos
 
     @Override
     public Optional<MarketplaceCart> findByTenantBuyerAndId(String tenantId, String buyerPartyId, UUID cartId) {
-        requireText(tenantId, "tenantId");
-        requireText(buyerPartyId, "buyerPartyId");
+        String trustedTenant = requireText(tenantId, "tenantId");
+        String trustedBuyer = requireText(buyerPartyId, "buyerPartyId");
         Objects.requireNonNull(cartId, "cartId is required");
         try (Connection c = dataSource.getConnection()) {
+            UUID id;
+            String tenant;
+            String buyer;
+            MarketplaceCartStatus status;
+            Instant createdAt;
+            Instant updatedAt;
             String sql = """
                     SELECT id, tenant_id, buyer_id, status, created_at, updated_at
                       FROM marketplace_cart
                      WHERE tenant_id = ? AND buyer_id = ? AND id = ?
                     """;
             try (PreparedStatement s = c.prepareStatement(sql)) {
-                s.setString(1, tenantId);
-                s.setString(2, buyerPartyId);
+                s.setString(1, trustedTenant);
+                s.setString(2, trustedBuyer);
                 s.setObject(3, cartId);
                 try (ResultSet r = s.executeQuery()) {
                     if (!r.next()) return Optional.empty();
-                    List<MarketplaceCartLine> lines = loadLines(c, tenantId, buyerPartyId, cartId);
-                    return Optional.of(new MarketplaceCart(
-                            r.getObject("id", UUID.class), r.getString("tenant_id"), r.getString("buyer_id"),
-                            lines, MarketplaceCartStatus.valueOf(r.getString("status")),
-                            r.getTimestamp("created_at").toInstant(), r.getTimestamp("updated_at").toInstant()));
+                    id = r.getObject("id", UUID.class);
+                    tenant = r.getString("tenant_id");
+                    buyer = r.getString("buyer_id");
+                    status = MarketplaceCartStatus.valueOf(r.getString("status"));
+                    createdAt = r.getTimestamp("created_at").toInstant();
+                    updatedAt = r.getTimestamp("updated_at").toInstant();
                 }
             }
+            List<MarketplaceCartLine> lines = loadLines(c, trustedTenant, trustedBuyer, cartId);
+            return Optional.of(new MarketplaceCart(id, tenant, buyer, lines, status, createdAt, updatedAt));
         } catch (SQLException e) {
             throw new MarketplacePersistenceException("Failed to load marketplace cart", e);
         }
@@ -173,8 +182,9 @@ public final class JdbcMarketplaceCartRepository implements MarketplaceCartRepos
         return List.copyOf(lines);
     }
 
-    private static void requireText(String value, String name) {
+    private static String requireText(String value, String name) {
         if (value == null || value.isBlank()) throw new IllegalArgumentException(name + " is required");
+        return value.trim();
     }
 
     private static void rollback(Connection c, Throwable original) {
