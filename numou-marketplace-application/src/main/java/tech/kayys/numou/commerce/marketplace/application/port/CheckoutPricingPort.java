@@ -10,6 +10,8 @@ import java.util.UUID;
  * Authoritative immutable checkout quote boundary supplied by Pricing.
  * Implementations of the durable methods must atomically bind the complete request to the
  * tenant + buyer + attempt-scoped idempotency key and return the original quote on replay.
+ * A non-null configurationRef must resolve to the exact completed configuration selected
+ * for this cart line; Pricing/Configuration adapters must validate tenant and product scope.
  */
 public interface CheckoutPricingPort {
     /** Legacy quote resolution retained for non-durable checkout integrations. */
@@ -31,7 +33,12 @@ public interface CheckoutPricingPort {
     }
 
     record CheckoutPriceLineRequest(UUID listingId, String offeringId, String sellerPartyId,
-                                    String quoteId, int quantity) { }
+                                    String quoteId, int quantity, String configurationRef) {
+        public CheckoutPriceLineRequest(UUID listingId, String offeringId, String sellerPartyId,
+                                        String quoteId, int quantity) {
+            this(listingId, offeringId, sellerPartyId, quoteId, quantity, null);
+        }
+    }
 
     record CheckoutPriceQuote(String quoteId, String currency, Instant validUntil,
                               List<PricedCheckoutLine> lines) {
@@ -40,5 +47,12 @@ public interface CheckoutPricingPort {
 
     record PricedCheckoutLine(UUID listingId, String offeringId, String sellerPartyId,
                               String priceQuoteId, String productId, String description, BigDecimal quantity,
-                              String unit, BigDecimal unitPrice, String currency) { }
+                              String unit, BigDecimal unitPrice, String currency, String configurationRef) {
+        public PricedCheckoutLine(UUID listingId, String offeringId, String sellerPartyId,
+                String priceQuoteId, String productId, String description, BigDecimal quantity,
+                String unit, BigDecimal unitPrice, String currency) {
+            this(listingId, offeringId, sellerPartyId, priceQuoteId, productId, description,
+                    quantity, unit, unitPrice, currency, null);
+        }
+    }
 }
