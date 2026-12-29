@@ -15,7 +15,14 @@ public record MarketplaceCart(
         List<MarketplaceCartLine> lines,
         MarketplaceCartStatus status,
         Instant createdAt,
-        Instant updatedAt) {
+        Instant updatedAt,
+        String checkoutIdempotencyKey) {
+
+    /** Backwards-compatible constructor for carts created before checkout-key binding. */
+    public MarketplaceCart(UUID id, String tenantId, String buyerPartyId, List<MarketplaceCartLine> lines,
+            MarketplaceCartStatus status, Instant createdAt, Instant updatedAt) {
+        this(id, tenantId, buyerPartyId, lines, status, createdAt, updatedAt, null);
+    }
 
     public MarketplaceCart {
         Objects.requireNonNull(id, "id is required");
@@ -25,6 +32,7 @@ public record MarketplaceCart(
         Objects.requireNonNull(status, "status is required");
         Objects.requireNonNull(createdAt, "createdAt is required");
         Objects.requireNonNull(updatedAt, "updatedAt is required");
+        checkoutIdempotencyKey = optional(checkoutIdempotencyKey, "checkoutIdempotencyKey");
         if (updatedAt.isBefore(createdAt)) throw new IllegalArgumentException("updatedAt cannot precede createdAt");
         if (status == MarketplaceCartStatus.CHECKOUT_PENDING || status == MarketplaceCartStatus.CHECKED_OUT) {
             if (lines.isEmpty()) throw new IllegalArgumentException("checkout cart must not be empty");
@@ -97,14 +105,30 @@ public record MarketplaceCart(
     }
 
     public MarketplaceCart beginCheckout(Instant now) {
+        return beginCheckout(now, null);
+    }
+
+    public MarketplaceCart beginCheckout(Instant now, String idempotencyKey) {
         requireActive();
         if (lines.isEmpty()) throw new IllegalStateException("cannot checkout an empty cart");
-        return revise(lines, MarketplaceCartStatus.CHECKOUT_PENDING, now);
+        return revise(lines, MarketplaceCartStatus.CHECKOUT_PENDING, now,
+                optional(idempotencyKey, "checkoutIdempotencyKey"));
     }
 
     public CheckoutPlan createCheckoutPlan(Function<String, UUID> orderIdFactory) {
         if (status != MarketplaceCartStatus.CHECKOUT_PENDING)
             throw new IllegalStateException("cart must be checkout pending");
+        return createPlan(orderIdFactory);
+    }
+
+    /** Rebuilds a completed cart's plan only for replay of its bound checkout attempt. */
+    public CheckoutPlan createCheckoutPlanForReplay(Function<String, UUID> orderIdFactory) {
+        if (status != MarketplaceCartStatus.CHECKED_OUT)
+            throw new IllegalStateException("only checked-out carts can replay a completed plan");
+        return createPlan(orderIdFactory);
+    }
+
+    private CheckoutPlan createPlan(Function<String, UUID> orderIdFactory) {
         Objects.requireNonNull(orderIdFactory, "orderIdFactory");
         List<SellerOrderDraft> orders = lines.stream()
                 .collect(java.util.stream.Collectors.groupingBy(
@@ -146,7 +170,23 @@ public record MarketplaceCart(
     private MarketplaceCart revise(List<MarketplaceCartLine> nextLines, MarketplaceCartStatus nextStatus, Instant now) {
         Objects.requireNonNull(now, "now is required");
         if (now.isBefore(updatedAt)) throw new IllegalArgumentException("change time cannot precede updatedAt");
-        return new MarketplaceCart(id, tenantId, buyerPartyId, nextLines, nextStatus, createdAt, now);
+        return revise(nextLines, nextStatus, now, checkoutIdempotencyKey);
+    }
+
+    private MarketplaceCart revise(List<MarketplaceCartLine> nextLines, MarketplaceCartStatus nextStatus,
+                                   Instant now, String nextCheckoutKey) {
+        Objects.requireNonNull(now, "now is required");
+        if (now.isBefore(updatedAt)) throw new IllegalArgumentException("change time cannot precede updatedAt");
+        return new MarketplaceCart(id, tenantId, buyerPartyId, nextLines, nextStatus,
+                createdAt, now, nextCheckoutKey);
+    }
+
+    private static String optional(String value, String name) {
+        if (value == null) return null;
+        if (value.isBlank()) throw new IllegalArgumentException(name + " cannot be blank");
+        String normalized = value.trim();
+        if (normalized.length() > 200) throw new IllegalArgumentException(name + " cannot exceed 200 characters");
+        return normalized;
     }
 
     private static String required(String value, String name) {
