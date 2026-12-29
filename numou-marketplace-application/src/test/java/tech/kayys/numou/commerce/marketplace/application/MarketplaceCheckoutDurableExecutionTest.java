@@ -69,6 +69,7 @@ class MarketplaceCheckoutDurableExecutionTest {
         List<String> quoteKeys = new ArrayList<>();
         int[] resolveCalls = {0};
         int[] retrieveCalls = {0};
+        UUID planListing = listing;
         CheckoutPricingPort pricing = new CheckoutPricingPort() {
             @Override public CheckoutPriceQuote resolveQuote(String tenant, String buyer, UUID cart,
                     List<CheckoutPriceLineRequest> lines) {
@@ -78,12 +79,12 @@ class MarketplaceCheckoutDurableExecutionTest {
                     UUID attempt, String key, List<CheckoutPriceLineRequest> lines) {
                 quoteKeys.add(key);
                 resolveCalls[0]++;
-                return quote();
+                return quote(lines.getFirst().listingId());
             }
             @Override public Optional<CheckoutPriceQuote> findQuote(String tenant, String buyer, String quoteId) {
                 retrieveCalls[0]++;
                 assertEquals("durable-quote", quoteId);
-                return Optional.of(quote());
+                return Optional.of(quote(planListing));
             }
         };
         CheckoutInventoryReservationPort inventory = request ->
@@ -134,7 +135,7 @@ class MarketplaceCheckoutDurableExecutionTest {
     }
 
     private static CheckoutPricingPort pricing() {
-        return (tenant, buyer, cart, lines) -> quote();
+        return (tenant, buyer, cart, lines) -> quote(lines.getFirst().listingId());
     }
 
     private static CheckoutPricingPort.CheckoutPriceQuote quote() {
