@@ -36,9 +36,11 @@ class JdbcMarketplaceCartRepositoryTest {
 
     @Test
     void persistsCartAndConfigurationReferencesWithTenantBuyerScope() {
-        MarketplaceCart cart = cart(List.of(
+        MarketplaceCart base = cart(List.of(
                 new MarketplaceCartLine(UUID.randomUUID(), "offering-a", "seller-a",
                         "quote-a", 2, "configuration-immutable-42")));
+        MarketplaceCart cart = new MarketplaceCart(base.id(), base.tenantId(), base.buyerPartyId(),
+                base.lines(), base.status(), base.createdAt(), base.updatedAt(), "checkout-key-42");
         repository.save(cart);
 
         MarketplaceCart loaded = repository.findByTenantBuyerAndId(
@@ -46,8 +48,23 @@ class JdbcMarketplaceCartRepositoryTest {
 
         assertEquals(cart, loaded);
         assertEquals("configuration-immutable-42", loaded.lines().getFirst().configurationRef());
+        assertEquals("checkout-key-42", loaded.checkoutIdempotencyKey());
         assertTrue(repository.findByTenantBuyerAndId("tenant-b", "buyer-a", cart.id()).isEmpty());
         assertTrue(repository.findByTenantBuyerAndId("tenant-a", "buyer-b", cart.id()).isEmpty());
+    }
+
+    @Test
+    void checkoutIdempotencyKeyIsUniqueWithinTenantAndBuyer() {
+        MarketplaceCart first = new MarketplaceCart(UUID.randomUUID(), "tenant-a", "buyer-a",
+                List.of(new MarketplaceCartLine(UUID.randomUUID(), "offering-a", "seller-a", "quote-a", 1)),
+                MarketplaceCartStatus.ACTIVE, Instant.parse("2026-12-29T12:00:00Z"),
+                Instant.parse("2026-12-29T12:00:00Z"), "same-checkout-key");
+        MarketplaceCart second = new MarketplaceCart(UUID.randomUUID(), "tenant-a", "buyer-a",
+                List.of(new MarketplaceCartLine(UUID.randomUUID(), "offering-b", "seller-b", "quote-b", 1)),
+                MarketplaceCartStatus.ACTIVE, Instant.parse("2026-12-29T12:00:00Z"),
+                Instant.parse("2026-12-29T12:00:00Z"), "same-checkout-key");
+        repository.save(first);
+        assertThrows(MarketplacePersistenceException.class, () -> repository.save(second));
     }
 
     @Test
