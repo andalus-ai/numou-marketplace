@@ -19,6 +19,7 @@ public final class JdbcMarketplaceOutboxStore {
     }
 
     public void append(Connection connection, MarketplaceOutboxEvent event) throws SQLException {
+        MarketplaceEventContract.validateEnvelope(event);
         String sql = """
             INSERT INTO marketplace_outbox
               (event_id, tenant_id, aggregate_type, aggregate_id, event_type, payload, occurred_at)

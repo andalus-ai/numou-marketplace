@@ -8,6 +8,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.postgresql.ds.PGSimpleDataSource;
 
 import tech.kayys.numou.commerce.marketplace.infrastructure.outbox.*;
+import tech.kayys.numou.commerce.marketplace.application.port.CheckoutAttemptLeaseRepository;
 import tech.kayys.numou.commerce.marketplace.infrastructure.discovery.JdbcMarketplaceDiscoveryProjectionConsumer;
 import tech.kayys.numou.commerce.marketplace.infrastructure.persistence.*;
 
@@ -46,7 +47,7 @@ class PostgresMarketplaceIntegrationTest {
     @BeforeEach
     void cleanDatabase() throws SQLException {
         try (Connection c = dataSource.getConnection(); Statement s = c.createStatement()) {
-            s.execute("TRUNCATE marketplace_checkout_attempt, marketplace_listing_search, marketplace_outbox, marketplace_listing, marketplace_storefront CASCADE");
+            s.execute("TRUNCATE marketplace_inbox, marketplace_checkout_attempt, marketplace_listing_search, marketplace_outbox, marketplace_listing, marketplace_storefront CASCADE");
         }
     }
 
@@ -286,10 +287,82 @@ class PostgresMarketplaceIntegrationTest {
         var second = leases.claimAttempt("worker-b", "tenant-a", created.id(),
                 now.plusSeconds(11), now.plusSeconds(31), 3).orElseThrow();
         assertNotEquals(first.leaseToken(), second.leaseToken());
+        assertFalse(leases.release(created.id(), "tenant-a", first.leaseToken()),
+                "a stale worker must not release the reclaimed worker's lease");
         assertThrows(MarketplaceOptimisticLockException.class,
                 () -> leases.saveUnderLease(staleProgress, first.attempt().version(),
                         first.leaseToken(), now.plusSeconds(12)));
         assertTrue(leases.release(created.id(), "tenant-a", second.leaseToken()));
+    }
+
+
+    @Test
+    void concurrentSynchronousClaimsAllowExactlyOneWorker() throws Exception {
+        JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
+        JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
+        Instant now = Instant.now();
+        var created = attempts.createOrLoad(checkoutAttempt(
+                "tenant-a", "buyer-a", UUID.randomUUID(), "checkout-concurrent-claim", now));
+
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Callable<Optional<CheckoutAttemptLeaseRepository.Claim>> claim = () -> {
+                ready.countDown();
+                assertTrue(start.await(5, TimeUnit.SECONDS));
+                return leases.claimAttempt(Thread.currentThread().getName(), "tenant-a", created.id(),
+                        now.plusSeconds(1), now.plusSeconds(31), 3);
+            };
+            Future<Optional<CheckoutAttemptLeaseRepository.Claim>> first = workers.submit(claim);
+            Future<Optional<CheckoutAttemptLeaseRepository.Claim>> second = workers.submit(claim);
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+
+            var a = first.get(10, TimeUnit.SECONDS);
+            var b = second.get(10, TimeUnit.SECONDS);
+            assertEquals(1, (a.isPresent() ? 1 : 0) + (b.isPresent() ? 1 : 0));
+            var winner = a.orElseGet(b::orElseThrow);
+            assertTrue(leases.release(created.id(), "tenant-a", winner.leaseToken()));
+        } finally {
+            workers.shutdownNow();
+        }
+    }
+
+    @Test
+    void concurrentRecoveryWorkersClaimDistinctAttemptsWithoutOverlap() throws Exception {
+        JdbcCheckoutAttemptRepository attempts = new JdbcCheckoutAttemptRepository(dataSource);
+        JdbcCheckoutAttemptLeaseRepository leases = new JdbcCheckoutAttemptLeaseRepository(dataSource);
+        Instant now = Instant.now();
+        attempts.createOrLoad(checkoutAttempt("tenant-a", "buyer-a", UUID.randomUUID(),
+                "checkout-recovery-a", now));
+        attempts.createOrLoad(checkoutAttempt("tenant-a", "buyer-a", UUID.randomUUID(),
+                "checkout-recovery-b", now.plusMillis(1)));
+
+        ExecutorService workers = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Callable<Optional<CheckoutAttemptLeaseRepository.Claim>> claim = () -> {
+                ready.countDown();
+                assertTrue(start.await(5, TimeUnit.SECONDS));
+                return leases.claimNext(Thread.currentThread().getName(),
+                        now.plusSeconds(1), now.plusSeconds(31), 3);
+            };
+            Future<Optional<CheckoutAttemptLeaseRepository.Claim>> first = workers.submit(claim);
+            Future<Optional<CheckoutAttemptLeaseRepository.Claim>> second = workers.submit(claim);
+            assertTrue(ready.await(5, TimeUnit.SECONDS));
+            start.countDown();
+
+            var a = first.get(10, TimeUnit.SECONDS).orElseThrow();
+            var b = second.get(10, TimeUnit.SECONDS).orElseThrow();
+            assertNotEquals(a.attempt().id(), b.attempt().id());
+            assertNotEquals(a.leaseToken(), b.leaseToken());
+            assertTrue(leases.release(a.attempt().id(), a.attempt().tenantId(), a.leaseToken()));
+            assertTrue(leases.release(b.attempt().id(), b.attempt().tenantId(), b.leaseToken()));
+        } finally {
+            workers.shutdownNow();
+        }
     }
 
     @Test
@@ -314,6 +387,58 @@ class PostgresMarketplaceIntegrationTest {
                 now.plusSeconds(22), now.plusSeconds(32), 2).isEmpty());
         assertTrue(leases.claimNext("worker-c", now.plusSeconds(22),
                 now.plusSeconds(32), 2).isEmpty());
+    }
+
+    @Test
+    void subscriberInboxDeduplicatesByConsumerAndEventAndCommitsWithSideEffect() throws Exception {
+        JdbcMarketplaceInboxStore inbox = new JdbcMarketplaceInboxStore();
+        UUID eventId = UUID.randomUUID();
+        Instant occurredAt = Instant.now();
+
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            assertTrue(inbox.processOnce(c, "discovery-v1", eventId, "tenant-a",
+                    "marketplace.listing.published.v1", occurredAt));
+            try (PreparedStatement sideEffect = c.prepareStatement(
+                    "INSERT INTO marketplace_inbox (consumer_name,event_id,tenant_id,event_type,occurred_at,processed_at) VALUES ('side-effect',?,'tenant-a','test',?,CURRENT_TIMESTAMP)")) {
+                sideEffect.setObject(1, UUID.randomUUID());
+                sideEffect.setTimestamp(2, Timestamp.from(occurredAt));
+                sideEffect.executeUpdate();
+            }
+            c.commit();
+        }
+
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            assertFalse(inbox.processOnce(c, "discovery-v1", eventId, "tenant-a",
+                    "marketplace.listing.published.v1", occurredAt),
+                    "same consumer/event pair must be a no-op on redelivery");
+            assertTrue(inbox.processOnce(c, "another-consumer-v1", eventId, "tenant-a",
+                    "marketplace.listing.published.v1", occurredAt),
+                    "each subscriber has an independent delivery receipt");
+            c.commit();
+        }
+    }
+
+    @Test
+    void inboxReceiptRollsBackWhenProjectionSideEffectFails() throws Exception {
+        JdbcMarketplaceInboxStore inbox = new JdbcMarketplaceInboxStore();
+        UUID eventId = UUID.randomUUID();
+        Instant occurredAt = Instant.now();
+
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            assertTrue(inbox.processOnce(c, "discovery-v1", eventId, "tenant-a",
+                    "marketplace.listing.published.v1", occurredAt));
+            c.rollback();
+        }
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            assertTrue(inbox.processOnce(c, "discovery-v1", eventId, "tenant-a",
+                    "marketplace.listing.published.v1", occurredAt),
+                    "a rolled-back receipt must not suppress a legitimate retry");
+            c.commit();
+        }
     }
 
     private tech.kayys.numou.commerce.marketplace.domain.CheckoutAttempt checkoutAttempt(
