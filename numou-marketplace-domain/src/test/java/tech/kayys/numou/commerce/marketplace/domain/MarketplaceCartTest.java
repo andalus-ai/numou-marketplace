@@ -38,6 +38,9 @@ class MarketplaceCartTest {
         assertThrows(IllegalArgumentException.class, () -> cart.addLine(
                 new MarketplaceCartLine(listing, "offering-a", "seller-a",
                         "quote-config-1", 1, "configuration-2"), T0.plusSeconds(3)));
+        assertThrows(IllegalArgumentException.class, () -> cart.replaceLine(
+                new MarketplaceCartLine(listing, "offering-a", "seller-a",
+                        "quote-config-1", 2, "configuration-2"), T0.plusSeconds(3)));
 
         MarketplaceCart refreshed = cart.replaceLine(new MarketplaceCartLine(
                 listing, "offering-a", "seller-a", "quote-config-2", 2, "configuration-2"),
