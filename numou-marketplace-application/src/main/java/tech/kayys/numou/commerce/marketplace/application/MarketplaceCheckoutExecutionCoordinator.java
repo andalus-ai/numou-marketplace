@@ -20,6 +20,9 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 
 /**
  * Coordinates Pricing -> Inventory -> authoritative seller-order creation.
@@ -237,8 +240,15 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
     }
 
     private static String attemptKey(String tenantId, UUID attemptId, UUID sellerOrderId, String operation) {
-        return tenantId + ":" + attemptId + ":"
-                + (sellerOrderId == null ? "checkout" : sellerOrderId) + ":" + operation;
+        String material = "marketplace-checkout:v1|" + tenantId + "|" + attemptId + "|"
+                + (sellerOrderId == null ? "checkout" : sellerOrderId) + "|" + operation;
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(material.getBytes(StandardCharsets.UTF_8));
+            return "marketplace-checkout-v1-" + HexFormat.of().formatHex(digest);
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 is required by the Java runtime", impossible);
+        }
     }
 
     private void validateQuote(CheckoutPricingPort.CheckoutPriceQuote quote,
