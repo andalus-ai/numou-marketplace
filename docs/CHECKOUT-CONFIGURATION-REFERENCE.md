@@ -15,6 +15,8 @@ A configuration change is not a quantity update. `MarketplaceCart.addLine` rejec
 
 The configuration reference is bounded, opaque, and optional for simple/non-configurable offerings. Marketplace stores no option codes, specification objects, or copied configuration JSON.
 
+The current Marketplace repository contains the cart domain model but no cart persistence adapter. A host that persists carts must round-trip `configurationRef` when saving and rehydrating cart lines. Once checkout starts, the durable checkout-plan snapshot is the recovery source of truth.
+
 ## Required host validation
 
 A non-null reference is not proof of validity by itself. Before Pricing resolves a configured line, the host adapter must:
