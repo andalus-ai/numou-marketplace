@@ -54,16 +54,17 @@ Do not create a second reservation table or stock balance in Marketplace.
 
 ## Seller-order adapter: Marketplace owns the order
 
-There is no separate standalone Order repository in the currently connected Numou workspace. Marketplace's own `MarketplaceOrder` is the seller-scoped commercial order aggregate. The host's `CheckoutSellerOrderPort` implementation should therefore compose Marketplace's existing order application service/persistence, not invent a parallel Order capability.
+There is no separate standalone Order repository in the currently connected Numou workspace. Marketplace's own `MarketplaceOrder` is the seller-scoped commercial order aggregate.
 
-Before a concrete adapter can safely satisfy the current port, reconcile these contract differences:
+The checkout path already supports deterministic order identity and durable preparation references:
 
-- `CheckoutSellerOrderPort.SellerOrderCommand` supplies a deterministic `sellerOrderId`; `MarketplaceOrderApplicationService.create` currently generates a random aggregate UUID internally.
-- The checkout port requires the returned order reference to match the planned seller-order ID.
-- The checkout command carries Inventory reservation and Pricing quote references, but the current `MarketplaceOrderLine`/order persistence contract stores priced line fields and does not yet persist those preparation references as order-level audit fields.
-- The service derives trusted tenant and actor context internally. The adapter must verify the command's tenant and buyer match those contexts; caller-supplied values must never override authenticated context.
+- `MarketplaceOrderApplicationService.createForCheckout` accepts the seller-order ID proposed by the immutable checkout plan.
+- The application service verifies expected tenant and buyer against authenticated contexts; caller-supplied values never override those contexts.
+- `MarketplaceOrder.createForCheckout` stores the Pricing quote and Inventory reservation references on the order aggregate.
+- `JdbcMarketplaceOrderRepository.createOrGet` atomically claims the tenant-scoped idempotency key and persists the order header, preparation references, and immutable priced lines in one transaction.
+- Same-key/same-fingerprint retries return the original order ID; changed payloads conflict.
 
-The required follow-up is a deliberate versioned order application/persistence change: accept the planned order ID as an idempotent proposal (same key/same payload returns the persisted original ID; same key/different payload conflicts) and persist quote/reservation references with the immutable priced line snapshot in the same durable boundary. Preserve the existing create API for non-checkout callers.
+The in-process `MarketplaceCheckoutSellerOrderAdapter` uses this application service. The adapter must remain in the Marketplace composition boundary and must not create a second Order capability or duplicate order persistence.
 
 ## Composition sequence
 
@@ -99,7 +100,7 @@ Run the adapter suites against the real persistence adapter (prefer PostgreSQL/T
 
 1. **Commerce Pricing:** add the durable, tenant/buyer-scoped multi-line quote use case while preserving the existing price-resolution query.
 2. **Supply Chain Inventory:** expose/confirm a stable public application facade for reservation reserve, lookup-by-command-key, release, and expiry; add offering-to-item/warehouse resolution only in the host integration layer.
-3. **Marketplace:** align seller-order creation with the planned deterministic order ID and persist quote/reservation references atomically.
-4. **Host composition:** implement the three Marketplace ports and run the reusable contract suites plus owner-specific PostgreSQL recovery tests.
+3. **Marketplace:** the deterministic seller-order ID and atomic quote/reservation reference persistence are implemented; durable orchestration now checkpoints these results under the checkout-attempt lease.
+4. **Host composition:** implement the durable Pricing quote methods, authoritative Inventory item/warehouse/UOM mapping, and wire the checkpoint repository into the durable coordinator; then run the reusable contract suites plus owner-specific PostgreSQL recovery tests.
 
 These are separate owner-scoped changes. Do not combine them by importing one capability's internal packages into another repository.
