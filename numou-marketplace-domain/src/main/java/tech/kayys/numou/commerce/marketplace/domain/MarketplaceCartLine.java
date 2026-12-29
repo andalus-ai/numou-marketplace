@@ -5,8 +5,9 @@ import java.util.UUID;
 
 /**
  * A buyer's selection references canonical listing, offering, seller, and pricing quote.
- * Configuration is an opaque immutable reference owned by the Configuration capability;
- * Marketplace stores the reference, never a duplicate option/specification aggregate.
+ * Configuration is an opaque reference to an immutable, completed snapshot owned by the
+ * Configuration capability (never a mutable draft ID); Marketplace stores only the
+ * reference, never a duplicate option/specification aggregate.
  */
 public record MarketplaceCartLine(
         UUID listingId,
