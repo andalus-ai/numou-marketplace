@@ -135,7 +135,25 @@ class MarketplaceCheckoutDurableExecutionTest {
     }
 
     private static CheckoutPricingPort pricing() {
-        return (tenant, buyer, cart, lines) -> quote(lines.getFirst().listingId());
+        Map<String, CheckoutPriceQuote> snapshots = new HashMap<>();
+        return new CheckoutPricingPort() {
+            private CheckoutPriceQuote resolve(List<CheckoutPriceLineRequest> lines) {
+                CheckoutPriceQuote result = quote(lines.getFirst().listingId());
+                snapshots.put(result.quoteId(), result);
+                return result;
+            }
+            @Override public CheckoutPriceQuote resolveQuote(String tenant, String buyer, UUID cart,
+                    List<CheckoutPriceLineRequest> lines) {
+                return resolve(lines);
+            }
+            @Override public CheckoutPriceQuote resolveOrGetQuote(String tenant, String buyer, UUID cart,
+                    UUID attempt, String key, List<CheckoutPriceLineRequest> lines) {
+                return resolve(lines);
+            }
+            @Override public Optional<CheckoutPriceQuote> findQuote(String tenant, String buyer, String quoteId) {
+                return Optional.ofNullable(snapshots.get(quoteId));
+            }
+        };
     }
 
     private static CheckoutPricingPort.CheckoutPriceQuote quote(UUID listing) {
