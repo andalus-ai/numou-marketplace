@@ -26,13 +26,7 @@ public final class MarketplaceCartCheckoutAttemptService {
     public CheckoutExecutionResult checkout(UUID cartId, String idempotencyKey) {
         Objects.requireNonNull(cartId, "cartId is required");
         String key = requiredKey(idempotencyKey);
-        MarketplaceCart cart = carts.getCart(cartId);
-        CheckoutPlan plan = switch (cart.status()) {
-            case ACTIVE -> carts.beginCheckout(cartId, key);
-            case CHECKOUT_PENDING -> carts.resumeCheckout(cartId, key);
-            case CHECKED_OUT -> carts.replayCheckoutPlan(cartId, key);
-            case ABANDONED -> throw new IllegalStateException("abandoned carts cannot be checked out");
-        };
+        CheckoutPlan plan = resolvePlan(cartId, key);
 
         CheckoutExecutionResult result = Objects.requireNonNull(
                 attempts.checkout(plan, key), "checkout attempt returned no result");
@@ -40,6 +34,33 @@ public final class MarketplaceCartCheckoutAttemptService {
         // This transition is idempotent so a retry can repair a lost cart-completion response.
         carts.completeCheckout(cartId);
         return result;
+    }
+
+    private CheckoutPlan resolvePlan(UUID cartId, String key) {
+        MarketplaceCart cart = carts.getCart(cartId);
+        return switch (cart.status()) {
+            case ACTIVE -> beginOrRecoverRace(cartId, key);
+            case CHECKOUT_PENDING -> carts.resumeCheckout(cartId, key);
+            case CHECKED_OUT -> carts.replayCheckoutPlan(cartId, key);
+            case ABANDONED -> throw new IllegalStateException("abandoned carts cannot be checked out");
+        };
+    }
+
+    private CheckoutPlan beginOrRecoverRace(UUID cartId, String key) {
+        try {
+            return carts.beginCheckout(cartId, key);
+        } catch (RuntimeException beginFailure) {
+            try {
+                MarketplaceCart latest = carts.getCart(cartId);
+                if (latest.status() == MarketplaceCartStatus.CHECKOUT_PENDING)
+                    return carts.resumeCheckout(cartId, key);
+                if (latest.status() == MarketplaceCartStatus.CHECKED_OUT)
+                    return carts.replayCheckoutPlan(cartId, key);
+            } catch (RuntimeException recoveryFailure) {
+                beginFailure.addSuppressed(recoveryFailure);
+            }
+            throw beginFailure;
+        }
     }
 
     private static String requiredKey(String value) {
