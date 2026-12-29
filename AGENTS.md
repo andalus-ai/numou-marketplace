@@ -24,7 +24,7 @@ This repository owns the Numou Marketplace capability. Keep it independently bui
 - Persist CHECKOUT_PENDING before invoking downstream checkout execution. Do not mark a cart CHECKED_OUT until the execution adapter returns the complete expected seller-order set.
 - Checkout adapters own idempotent downstream execution, Pricing quote validation, Inventory reservations, and outbox/inbox recovery; Marketplace owns orchestration only. Payment authorization/capture, settlement, seller payables, and ledger state remain Finance-owned.
 - numou-marketplace-infrastructure: PostgreSQL JDBC adapters and Flyway migrations. Keep SQL and framework dependencies here.
-- Cart persistence, optimistic update semantics, and checkout lifecycle are documented in `docs/CART-PERSISTENCE.md`.
+- Cart persistence, optimistic update semantics, checkout-key binding, and attempt orchestration are documented in `docs/CART-PERSISTENCE.md`.
 - Repository save operations use the prior aggregate `updated_at` as an optimistic compare-and-swap token; null is reserved for inserts.
 - Discovery SQL must always bind trusted tenant scope and expose only PUBLISHED listings for ACTIVE storefronts. Search projections are not authoritative source data.
 - Outbox rows must eventually be inserted in the same database transaction as the aggregate change; never publish integration events before commit.
