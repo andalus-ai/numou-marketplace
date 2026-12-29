@@ -3,6 +3,8 @@ package tech.kayys.numou.commerce.marketplace.infrastructure.persistence;
 import tech.kayys.numou.commerce.marketplace.application.port.CheckoutAttemptLeaseRepository;
 import tech.kayys.numou.commerce.marketplace.domain.CheckoutAttempt;
 import tech.kayys.numou.commerce.marketplace.domain.CheckoutAttemptStatus;
+import tech.kayys.numou.commerce.marketplace.infrastructure.outbox.CheckoutAttemptOutboxEventFactory;
+import tech.kayys.numou.commerce.marketplace.infrastructure.outbox.JdbcMarketplaceOutboxStore;
 
 import javax.sql.DataSource;
 import java.sql.*;
@@ -14,9 +16,11 @@ import java.util.UUID;
 /** PostgreSQL lease store. Claim uses SKIP LOCKED so competing recovery workers do not overlap. */
 public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttemptLeaseRepository {
     private final DataSource dataSource;
+    private final JdbcMarketplaceOutboxStore outbox;
 
     public JdbcCheckoutAttemptLeaseRepository(DataSource dataSource) {
         this.dataSource = Objects.requireNonNull(dataSource);
+        this.outbox = new JdbcMarketplaceOutboxStore(dataSource);
     }
 
     @Override
@@ -73,25 +77,62 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
                     lease_attempt_count = lease_attempt_count + 1,
                     status = CASE WHEN status = 'FAILED' THEN 'STARTED' ELSE status END,
                     version = version + CASE WHEN status = 'FAILED' THEN 1 ELSE 0 END,
-                    failure_code = NULL, failure_message = NULL
+                    failure_code = NULL, failure_message = NULL,
+                    updated_at = CASE WHEN status = 'FAILED' THEN ? ELSE updated_at END
                 WHERE tenant_id = ? AND id = ?
                   AND status IN ('STARTED', 'ORDERS_CREATED', 'FAILED')
                   AND lease_attempt_count < ?
                   AND (lease_until IS NULL OR lease_until <= ?)
                 RETURNING *
                 """;
-        try (Connection c = dataSource.getConnection(); PreparedStatement s = c.prepareStatement(sql)) {
-            s.setString(1, owner);
-            s.setObject(2, token);
-            s.setTimestamp(3, Timestamp.from(leaseUntil));
-            s.setString(4, tenant);
-            s.setObject(5, attemptId);
-            s.setInt(6, maxAttempts);
-            s.setTimestamp(7, Timestamp.from(now));
-            try (ResultSet r = s.executeQuery()) {
-                if (!r.next()) return Optional.empty();
-                return Optional.of(new Claim(map(r), owner, token, leaseUntil,
-                        r.getInt("lease_attempt_count")));
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            try {
+                String previousStatus;
+                Instant previousUpdatedAt;
+                try (PreparedStatement lock = c.prepareStatement("""
+                        SELECT status, updated_at FROM marketplace_checkout_attempt
+                        WHERE tenant_id = ? AND id = ? FOR UPDATE
+                        """)) {
+                    lock.setString(1, tenant);
+                    lock.setObject(2, attemptId);
+                    try (ResultSet r = lock.executeQuery()) {
+                        if (!r.next()) {
+                            c.commit();
+                            return Optional.empty();
+                        }
+                        previousStatus = r.getString("status");
+                        previousUpdatedAt = r.getTimestamp("updated_at").toInstant();
+                    }
+                }
+                Instant retryAt = laterThan(previousUpdatedAt, now);
+                try (PreparedStatement s = c.prepareStatement(sql)) {
+                    s.setString(1, owner);
+                    s.setObject(2, token);
+                    s.setTimestamp(3, Timestamp.from(leaseUntil));
+                    s.setTimestamp(4, Timestamp.from(retryAt));
+                    s.setString(5, tenant);
+                    s.setObject(6, attemptId);
+                    s.setInt(7, maxAttempts);
+                    s.setTimestamp(8, Timestamp.from(now));
+                    try (ResultSet r = s.executeQuery()) {
+                        if (!r.next()) {
+                            c.commit();
+                            return Optional.empty();
+                        }
+                        CheckoutAttempt attempt = map(r);
+                        Claim claim = new Claim(attempt, owner, token, leaseUntil,
+                                r.getInt("lease_attempt_count"));
+                        if (CheckoutAttemptStatus.FAILED.name().equals(previousStatus))
+                            outbox.append(c, CheckoutAttemptOutboxEventFactory.retried(attempt));
+                        c.commit();
+                        return Optional.of(claim);
+                    }
+                }
+            } catch (Exception failure) {
+                try { c.rollback(); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
+                if (failure instanceof RuntimeException runtime) throw runtime;
+                throw new IllegalStateException("could not claim checkout attempt", failure);
             }
         } catch (SQLException e) {
             throw new IllegalStateException("could not claim checkout attempt", e);
@@ -119,25 +160,36 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
                   AND checkout_plan = ?::jsonb
                   AND status IN (%s)
                 """.formatted(allowedPreviousStates);
-        try (Connection c = dataSource.getConnection(); PreparedStatement s = c.prepareStatement(sql)) {
-            s.setString(1, attempt.status().name());
-            s.setLong(2, attempt.version());
-            s.setString(3, attempt.resultJson());
-            s.setString(4, attempt.failureCode());
-            s.setString(5, attempt.failureMessage());
-            s.setTimestamp(6, Timestamp.from(attempt.updatedAt()));
-            s.setString(7, attempt.tenantId());
-            s.setObject(8, attempt.id());
-            s.setLong(9, expectedVersion);
-            s.setObject(10, leaseToken);
-            s.setTimestamp(11, Timestamp.from(now));
-            s.setString(12, attempt.buyerPartyId());
-            s.setObject(13, attempt.cartId());
-            s.setString(14, attempt.idempotencyKey());
-            s.setString(15, attempt.checkoutPlanJson());
-            if (s.executeUpdate() != 1)
-                throw new MarketplaceOptimisticLockException("checkout lease was lost or attempt version changed");
-            return attempt;
+        try (Connection c = dataSource.getConnection()) {
+            c.setAutoCommit(false);
+            try {
+                try (PreparedStatement s = c.prepareStatement(sql)) {
+                s.setString(1, attempt.status().name());
+                s.setLong(2, attempt.version());
+                s.setString(3, attempt.resultJson());
+                s.setString(4, attempt.failureCode());
+                s.setString(5, attempt.failureMessage());
+                s.setTimestamp(6, Timestamp.from(attempt.updatedAt()));
+                s.setString(7, attempt.tenantId());
+                s.setObject(8, attempt.id());
+                s.setLong(9, expectedVersion);
+                s.setObject(10, leaseToken);
+                s.setTimestamp(11, Timestamp.from(now));
+                s.setString(12, attempt.buyerPartyId());
+                s.setObject(13, attempt.cartId());
+                s.setString(14, attempt.idempotencyKey());
+                s.setString(15, attempt.checkoutPlanJson());
+                if (s.executeUpdate() != 1)
+                    throw new MarketplaceOptimisticLockException("checkout lease was lost or attempt version changed");
+            }
+                outbox.append(c, CheckoutAttemptOutboxEventFactory.changed(attempt));
+                c.commit();
+                return attempt;
+            } catch (Exception failure) {
+                try { c.rollback(); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
+                if (failure instanceof RuntimeException runtime) throw runtime;
+                throw new IllegalStateException("could not update leased checkout attempt", failure);
+            }
         } catch (SQLException e) {
             throw new IllegalStateException("could not update leased checkout attempt", e);
         }
@@ -190,6 +242,12 @@ public final class JdbcCheckoutAttemptLeaseRepository implements CheckoutAttempt
                 CheckoutAttemptStatus.valueOf(r.getString("status")), r.getLong("version"),
                 r.getString("result"), r.getString("failure_code"), r.getString("failure_message"),
                 r.getTimestamp("created_at").toInstant(), r.getTimestamp("updated_at").toInstant());
+    }
+
+    private static Instant laterThan(Instant previous, Instant requested) {
+        Instant candidate = (requested.isAfter(previous) ? requested : previous)
+                .truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+        return candidate.isAfter(previous) ? candidate : previous.plusNanos(1_000);
     }
 
     private static void validateWindow(Instant now, Instant until) {

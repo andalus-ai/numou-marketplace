@@ -9,13 +9,18 @@ import java.util.regex.Pattern;
 public final class MarketplaceEventContract {
     private static final Pattern VERSIONED_TYPE =
             Pattern.compile("^marketplace\\.[a-z0-9-]+\\.[a-z0-9-]+\\.v([1-9][0-9]*)$");
-    private static final Map<String, Integer> SUPPORTED = Map.of(
-            "marketplace.listing.published", 1,
-            "marketplace.listing.paused", 1,
-            "marketplace.listing.archived", 1,
-            "marketplace.storefront.activated", 1,
-            "marketplace.storefront.suspended", 1,
-            "marketplace.storefront.archived", 1);
+    private static final Map<String, Integer> SUPPORTED = Map.ofEntries(
+            Map.entry("marketplace.listing.published", 1),
+            Map.entry("marketplace.listing.paused", 1),
+            Map.entry("marketplace.listing.archived", 1),
+            Map.entry("marketplace.storefront.activated", 1),
+            Map.entry("marketplace.storefront.suspended", 1),
+            Map.entry("marketplace.storefront.archived", 1),
+            Map.entry("marketplace.checkout-attempt.started", 1),
+            Map.entry("marketplace.checkout-attempt.retried", 1),
+            Map.entry("marketplace.checkout-attempt.orders-created", 1),
+            Map.entry("marketplace.checkout-attempt.completed", 1),
+            Map.entry("marketplace.checkout-attempt.failed", 1));
 
     private MarketplaceEventContract() {}
 
