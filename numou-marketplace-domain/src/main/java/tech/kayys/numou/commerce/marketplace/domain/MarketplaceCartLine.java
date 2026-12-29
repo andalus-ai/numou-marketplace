@@ -44,6 +44,8 @@ public record MarketplaceCartLine(
     private static String optional(String value, String name) {
         if (value == null) return null;
         if (value.isBlank()) throw new IllegalArgumentException(name + " cannot be blank");
-        return value.trim();
+        String normalized = value.trim();
+        if (normalized.length() > 200) throw new IllegalArgumentException(name + " cannot exceed 200 characters");
+        return normalized;
     }
 }
