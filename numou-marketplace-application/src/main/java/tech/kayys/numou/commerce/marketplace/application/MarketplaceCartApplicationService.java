@@ -61,21 +61,46 @@ public final class MarketplaceCartApplicationService {
      * Order IDs are deterministic across retries for the same tenant/cart/seller partition.
      */
     public CheckoutPlan beginCheckout(UUID cartId) {
+        return beginCheckout(cartId, null);
+    }
+
+    public CheckoutPlan beginCheckout(UUID cartId, String idempotencyKey) {
         String tenantId = tenant();
         String buyerId = buyer();
         MarketplaceCart current = load(tenantId, buyerId, cartId);
-        MarketplaceCart pending = current.beginCheckout(laterThan(current.updatedAt()));
+        String checkoutKey = optionalCheckoutKey(idempotencyKey);
+        MarketplaceCart pending = current.beginCheckout(laterThan(current.updatedAt()), checkoutKey);
         MarketplaceCart saved = carts.save(pending, current.updatedAt());
         return createPlan(saved, tenantId);
     }
 
-    /** Rebuilds the same seller plan from a persisted CHECKOUT_PENDING cart after a process restart. */
+    /** Legacy pending carts without an attempt key can still resume through the legacy checkout path. */
     public CheckoutPlan resumeCheckout(UUID cartId) {
         String tenantId = tenant();
         MarketplaceCart pending = load(tenantId, buyer(), cartId);
+        if (pending.status() != tech.kayys.numou.commerce.marketplace.domain.MarketplaceCartStatus.CHECKOUT_PENDING
+                || pending.checkoutIdempotencyKey() != null)
+            throw new IllegalStateException("cart requires its bound checkout idempotency key to resume");
+        return createPlan(pending, tenantId);
+    }
+
+    /** Resumes a pending attempt only with the idempotency key originally bound to the cart. */
+    public CheckoutPlan resumeCheckout(UUID cartId, String idempotencyKey) {
+        String tenantId = tenant();
+        MarketplaceCart pending = load(tenantId, buyer(), cartId);
+        requireMatchingCheckoutKey(pending, idempotencyKey);
         if (pending.status() != tech.kayys.numou.commerce.marketplace.domain.MarketplaceCartStatus.CHECKOUT_PENDING)
             throw new IllegalStateException("only checkout-pending carts can resume checkout");
         return createPlan(pending, tenantId);
+    }
+
+    /** Reconstructs a checked-out plan solely to replay its already-completed attempt. */
+    public CheckoutPlan replayCheckoutPlan(UUID cartId, String idempotencyKey) {
+        String tenantId = tenant();
+        MarketplaceCart completed = load(tenantId, buyer(), cartId);
+        requireMatchingCheckoutKey(completed, idempotencyKey);
+        return completed.createCheckoutPlanForReplay(
+                sellerId -> MarketplaceSellerOrderIdFactory.forSeller(tenantId, completed.id(), sellerId));
     }
 
     /** Call only after the durable checkout attempt has completed successfully; safe to retry. */
@@ -110,6 +135,21 @@ public final class MarketplaceCartApplicationService {
         Objects.requireNonNull(cartId, "cartId is required");
         return carts.findByTenantBuyerAndId(tenantId, buyerId, cartId)
                 .orElseThrow(() -> new IllegalArgumentException("Marketplace cart not found"));
+    }
+
+    private static String optionalCheckoutKey(String key) {
+        if (key == null) return null;
+        if (key.isBlank()) throw new IllegalArgumentException("checkout idempotency key cannot be blank");
+        String normalized = key.trim();
+        if (normalized.length() > 200) throw new IllegalArgumentException("checkout idempotency key cannot exceed 200 characters");
+        return normalized;
+    }
+
+    private static void requireMatchingCheckoutKey(MarketplaceCart cart, String suppliedKey) {
+        String key = optionalCheckoutKey(suppliedKey);
+        if (key == null || cart.checkoutIdempotencyKey() == null
+                || !cart.checkoutIdempotencyKey().equals(key))
+            throw new IllegalArgumentException("checkout idempotency key does not match the cart's bound attempt");
     }
 
     private Instant laterThan(Instant previous) {
