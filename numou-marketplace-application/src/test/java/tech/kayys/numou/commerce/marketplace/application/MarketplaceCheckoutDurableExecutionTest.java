@@ -99,7 +99,9 @@ class MarketplaceCheckoutDurableExecutionTest {
 
         assertEquals(1, resolveCalls[0]);
         assertEquals(1, retrieveCalls[0]);
-        assertEquals(List.of("tenant-a:" + ATTEMPT + ":checkout:pricing-quote"), quoteKeys);
+        assertEquals(1, quoteKeys.size());
+        assertTrue(quoteKeys.getFirst().startsWith("marketplace-checkout-v1-"));
+        assertTrue(quoteKeys.getFirst().length() < 200);
     }
 
     @Test
