@@ -61,7 +61,7 @@ class JdbcMarketplaceCartRepositoryTest {
                 Instant.parse("2026-12-29T12:00:00Z"), "same-checkout-key");
         MarketplaceCart second = new MarketplaceCart(UUID.randomUUID(), "tenant-a", "buyer-a",
                 List.of(new MarketplaceCartLine(UUID.randomUUID(), "offering-b", "seller-b", "quote-b", 1)),
-                MarketplaceCartStatus.ACTIVE, Instant.parse("2026-12-29T12:00:00Z"),
+                MarketplaceCartStatus.CHECKOUT_PENDING, Instant.parse("2026-12-29T12:00:00Z"),
                 Instant.parse("2026-12-29T12:00:00Z"), "same-checkout-key");
         repository.save(first);
         assertThrows(MarketplacePersistenceException.class, () -> repository.save(second));
