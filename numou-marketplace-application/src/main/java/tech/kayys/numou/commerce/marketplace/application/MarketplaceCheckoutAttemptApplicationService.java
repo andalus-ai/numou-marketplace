@@ -8,10 +8,8 @@ import tech.kayys.numou.commerce.marketplace.domain.CheckoutPlan;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.Callable;
 
 /** Synchronous checkout shares the durable lease boundary with background recovery workers. */
@@ -104,7 +102,7 @@ public final class MarketplaceCheckoutAttemptApplicationService implements Marke
             CheckoutPlan executionPlan = persistedPlan;
             Callable<CheckoutExecutionResult> operation = () -> {
                 CheckoutExecutionResult result = execution.execute(tenantId, buyerId, executionPlan, claim.attempt().id(), claim.leaseToken());
-                validateResult(executionPlan, result);
+                MarketplaceCheckoutResultValidator.validate(executionPlan, result);
                 return result;
             };
             CheckoutExecutionResult result = heartbeatRunner.execute(operation, () -> {
@@ -147,16 +145,6 @@ public final class MarketplaceCheckoutAttemptApplicationService implements Marke
     private Instant laterThan(Instant previous) {
         Instant now = clock.instant();
         return now.isAfter(previous) ? now : previous.plusNanos(1);
-    }
-
-    private static void validateResult(CheckoutPlan plan, CheckoutExecutionResult result) {
-        Objects.requireNonNull(result, "checkout execution result");
-        Set<String> expected = new HashSet<>();
-        plan.sellerOrders().forEach(o -> expected.add(o.sellerPartyId() + ":" + o.orderId()));
-        Set<String> actual = new HashSet<>();
-        result.sellerOrders().forEach(o -> actual.add(o.sellerPartyId() + ":" + o.orderId()));
-        if (actual.size() != result.sellerOrders().size() || !actual.equals(expected))
-            throw new IllegalStateException("checkout execution returned missing, duplicate, or unexpected seller orders");
     }
 
     private static String required(String value, String source) {
