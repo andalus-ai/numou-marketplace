@@ -61,10 +61,11 @@ class JdbcCheckoutSellerProgressRepositoryTest {
         CheckoutAttempt attempt = attempt("tenant-a", "buyer-a", now);
         JdbcCheckoutSellerProgressRepository repository = progress;
         createAttempt(attempt);
-        CheckoutSellerProgress proposed = quoted(attempt, "quote-1", now);
+        UUID sellerOrderId = UUID.randomUUID();
+        CheckoutSellerProgress proposed = quoted(attempt, sellerOrderId, "quote-1", now);
 
         var created = repository.createOrLoad(proposed);
-        var replay = repository.createOrLoad(quoted(attempt, "quote-1", now.plusSeconds(1)));
+        var replay = repository.createOrLoad(quoted(attempt, sellerOrderId, "quote-1", now.plusSeconds(1)));
 
         assertEquals(proposed.id(), created.id());
         assertEquals(created.id(), replay.id());
@@ -85,7 +86,7 @@ class JdbcCheckoutSellerProgressRepositoryTest {
         createAttempt(attempt);
         var claim = leases.claimAttempt("worker-a", "tenant-a", attempt.id(),
                 now.plusSeconds(1), now.plusSeconds(31), 3).orElseThrow();
-        var quoted = progress.createOrLoad(quoted(attempt, "quote-1", now));
+        var quoted = progress.createOrLoad(quoted(attempt, UUID.randomUUID(), "quote-1", now));
         var reserved = quoted.reserved("reservation-1", now.plusSeconds(2));
         progress.saveUnderLease(reserved, quoted.version(), claim.leaseToken(), now.plusSeconds(3));
         var orderCreated = reserved.orderCreated(now.plusSeconds(4));
@@ -132,9 +133,9 @@ class JdbcCheckoutSellerProgressRepositoryTest {
                 null, null, null, now, now);
     }
 
-    private static CheckoutSellerProgress quoted(CheckoutAttempt attempt, String quoteId, Instant now) {
+    private static CheckoutSellerProgress quoted(CheckoutAttempt attempt, UUID sellerOrderId, String quoteId, Instant now) {
         return new CheckoutSellerProgress(UUID.randomUUID(), attempt.tenantId(), attempt.id(),
-                attempt.cartId(), UUID.randomUUID(), "seller-a", quoteId, null,
+                attempt.cartId(), sellerOrderId, "seller-a", quoteId, null,
                 CheckoutSellerProgressStatus.QUOTED, 0, now, now);
     }
 }
