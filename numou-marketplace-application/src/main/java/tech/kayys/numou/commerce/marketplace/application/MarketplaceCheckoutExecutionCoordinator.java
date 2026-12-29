@@ -151,7 +151,14 @@ public final class MarketplaceCheckoutExecutionCoordinator implements CheckoutEx
         Map<UUID, CheckoutPricingPort.PricedCheckoutLine> pricedByListing = new HashMap<>();
         acceptedQuote.lines().forEach(line -> pricedByListing.put(line.listingId(), line));
         Map<UUID, CheckoutSellerProgress> bySellerOrder = new HashMap<>();
-        existing.forEach(progress -> bySellerOrder.put(progress.sellerOrderId(), progress));
+        existing.forEach(progress -> {
+            if (bySellerOrder.put(progress.sellerOrderId(), progress) != null)
+                throw new IllegalStateException("duplicate seller progress checkpoint for one order");
+        });
+        Set<UUID> plannedSellerOrders = plan.sellerOrders().stream()
+                .map(SellerOrderDraft::orderId).collect(java.util.stream.Collectors.toSet());
+        if (!plannedSellerOrders.containsAll(bySellerOrder.keySet()))
+            throw new IllegalStateException("seller progress contains an order outside the immutable checkout plan");
 
         List<CheckoutExecutionResult.SellerOrderReference> created = new ArrayList<>();
         for (SellerOrderDraft sellerOrder : plan.sellerOrders()) {
