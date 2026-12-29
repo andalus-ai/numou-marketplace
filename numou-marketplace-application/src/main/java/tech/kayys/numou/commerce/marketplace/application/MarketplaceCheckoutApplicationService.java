@@ -10,7 +10,6 @@ import tech.kayys.numou.commerce.marketplace.domain.MarketplaceCart;
 import tech.kayys.numou.commerce.marketplace.domain.MarketplaceCartStatus;
 import java.util.HashSet;
 import java.util.Set;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -50,7 +49,8 @@ public final class MarketplaceCheckoutApplicationService {
         }
 
         UUID stableCartId = cart.id();
-        CheckoutPlan plan = cart.createCheckoutPlan(sellerPartyId -> stableOrderId(tenantId, stableCartId, sellerPartyId));
+        CheckoutPlan plan = cart.createCheckoutPlan(
+                sellerPartyId -> MarketplaceSellerOrderIdFactory.forSeller(tenantId, stableCartId, sellerPartyId));
         CheckoutExecutionResult result = checkoutExecution.execute(tenantId, buyerPartyId, plan);
         validateResult(plan, result);
         MarketplaceCart completed = cart.completeCheckout(laterThan(cart.updatedAt(), now));
@@ -68,11 +68,6 @@ public final class MarketplaceCheckoutApplicationService {
         result.sellerOrders().forEach(order -> actual.add(order.sellerPartyId() + ":" + order.orderId()));
         if (actual.size() != result.sellerOrders().size() || !actual.equals(expected))
             throw new IllegalStateException("checkout execution returned unexpected or duplicate seller orders");
-    }
-
-    private static UUID stableOrderId(String tenantId, UUID cartId, String sellerPartyId) {
-        String key = "marketplace-seller-order:v1:" + tenantId + ":" + cartId + ":" + sellerPartyId;
-        return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
     }
 
     private static Instant laterThan(Instant previous, Instant requested) {
