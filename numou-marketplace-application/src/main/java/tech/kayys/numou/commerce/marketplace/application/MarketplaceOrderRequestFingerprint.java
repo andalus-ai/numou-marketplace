@@ -38,7 +38,11 @@ public final class MarketplaceOrderRequestFingerprint {
                 field(digest, line.unit());
                 field(digest, decimal(line.unitPrice()));
                 field(digest, line.currency());
-                field(digest, line.configurationRef() == null ? "" : line.configurationRef());
+                // Preserve the pre-configuration fingerprint for legacy/simple lines.
+                if (line.configurationRef() != null) {
+                    field(digest, "configurationRef");
+                    field(digest, line.configurationRef());
+                }
             }
             return HexFormat.of().formatHex(digest.digest());
         } catch (NoSuchAlgorithmException impossible) {
