@@ -27,6 +27,28 @@ class MarketplaceCartTest {
                 new MarketplaceCartLine(first.listingId(), first.offeringId(), "seller-b", first.priceQuoteId(), 1), T0.plusSeconds(3)));
     }
 
+    @Test void configurationReferenceIsImmutableDuringMergeAndExplicitlyReplaceable() {
+        UUID listing = UUID.randomUUID();
+        MarketplaceCartLine configured = new MarketplaceCartLine(
+                listing, "offering-a", "seller-a", "quote-config-1", 1, "configuration-1");
+        MarketplaceCart cart = cart().addLine(configured, T0.plusSeconds(1));
+
+        assertEquals("configuration-1", cart.changeQuantity(listing, 3, T0.plusSeconds(2))
+                .lines().getFirst().configurationRef());
+        assertThrows(IllegalArgumentException.class, () -> cart.addLine(
+                new MarketplaceCartLine(listing, "offering-a", "seller-a",
+                        "quote-config-1", 1, "configuration-2"), T0.plusSeconds(3)));
+
+        MarketplaceCart refreshed = cart.replaceLine(new MarketplaceCartLine(
+                listing, "offering-a", "seller-a", "quote-config-2", 2, "configuration-2"),
+                T0.plusSeconds(4));
+        assertEquals("configuration-2", refreshed.lines().getFirst().configurationRef());
+        assertEquals("quote-config-2", refreshed.lines().getFirst().priceQuoteId());
+        assertThrows(IllegalArgumentException.class, () -> refreshed.replaceLine(
+                new MarketplaceCartLine(listing, "different-offering", "seller-a",
+                        "quote-config-3", 2, "configuration-3"), T0.plusSeconds(5)));
+    }
+
     @Test void decomposesMultiSellerCartIntoSellerScopedOrders() {
         MarketplaceCart cart = cart().addLine(line("seller-b", "quote-b"), T0.plusSeconds(1))
                 .addLine(line("seller-a", "quote-a"), T0.plusSeconds(2))
