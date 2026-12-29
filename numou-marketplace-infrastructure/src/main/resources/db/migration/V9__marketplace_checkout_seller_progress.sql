@@ -1,7 +1,11 @@
+ALTER TABLE marketplace_checkout_attempt
+    ADD CONSTRAINT uq_marketplace_checkout_attempt_scope UNIQUE (tenant_id, id, cart_id);
+
 CREATE TABLE marketplace_checkout_seller_progress (
     id UUID PRIMARY KEY,
     tenant_id VARCHAR(160) NOT NULL,
-    checkout_attempt_id UUID NOT NULL REFERENCES marketplace_checkout_attempt(id) ON DELETE CASCADE,
+    checkout_attempt_id UUID NOT NULL,
+    
     cart_id UUID NOT NULL,
     seller_order_id UUID NOT NULL,
     seller_party_id VARCHAR(160) NOT NULL,
@@ -13,6 +17,9 @@ CREATE TABLE marketplace_checkout_seller_progress (
     updated_at TIMESTAMPTZ NOT NULL,
     CONSTRAINT uq_marketplace_checkout_seller_progress
         UNIQUE (tenant_id, checkout_attempt_id, seller_order_id),
+    CONSTRAINT fk_marketplace_checkout_seller_progress_attempt
+        FOREIGN KEY (tenant_id, checkout_attempt_id, cart_id)
+        REFERENCES marketplace_checkout_attempt (tenant_id, id, cart_id) ON DELETE CASCADE,
     CONSTRAINT ck_marketplace_checkout_seller_progress_refs CHECK (
         (status = 'QUOTED' AND inventory_reservation_id IS NULL)
         OR
