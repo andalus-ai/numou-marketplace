@@ -61,15 +61,33 @@ public final class MarketplaceCheckoutAttemptApplicationService {
         if (idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 200)
             throw new IllegalArgumentException("idempotencyKey must contain 1 to 200 characters");
 
-        String snapshot = requiredJson(codec.encodePlan(requestedPlan), "encoded checkout plan");
-        Instant now = clock.instant();
-        CheckoutAttempt proposed = new CheckoutAttempt(java.util.UUID.randomUUID(), tenantId, buyerId,
-                requestedPlan.cartId(), idempotencyKey, snapshot, CheckoutAttemptStatus.STARTED,
-                0, null, null, null, now, now);
-        CheckoutAttempt attempt = attempts.createOrLoad(proposed);
-        if (!attempt.checkoutPlanJson().equals(snapshot))
+        CheckoutAttempt attempt = attempts.findByTenantAndIdempotencyKey(
+                tenantId, buyerId, idempotencyKey).orElse(null);
+        if (attempt == null) {
+            String snapshot = requiredJson(codec.encodePlan(requestedPlan), "encoded checkout plan");
+            Instant createdAt = clock.instant();
+            CheckoutAttempt proposed = new CheckoutAttempt(java.util.UUID.randomUUID(), tenantId, buyerId,
+                    requestedPlan.cartId(), idempotencyKey, snapshot, CheckoutAttemptStatus.STARTED,
+                    0, null, null, null, createdAt, createdAt);
+            // A concurrent request may win creation. Always continue from the stored winner's snapshot.
+            attempt = attempts.createOrLoad(proposed);
+        }
+
+        if (!attempt.tenantId().equals(tenantId) || !attempt.buyerPartyId().equals(buyerId)
+                || !attempt.cartId().equals(requestedPlan.cartId())
+                || !attempt.idempotencyKey().equals(idempotencyKey))
             throw new MarketplaceCheckoutIdempotencyConflictException(
-                    "checkout idempotency key is already bound to a different checkout plan");
+                    "checkout idempotency key is already bound to a different cart or actor");
+
+        // The first accepted request owns the immutable plan. A retry must not rebuild execution
+        // from a mutable cart or compare against a newly encoded plan.
+        CheckoutPlan persistedPlan = Objects.requireNonNull(
+                codec.decodePlan(attempt.checkoutPlanJson()), "decoded persisted checkout plan");
+        if (!persistedPlan.cartId().equals(attempt.cartId())
+                || !persistedPlan.tenantId().equals(tenantId)
+                || !persistedPlan.buyerPartyId().equals(buyerId))
+            throw new IllegalStateException("persisted checkout snapshot does not match its trusted attempt scope");
+
         if (attempt.status() == CheckoutAttemptStatus.COMPLETED)
             return codec.decodeResult(attempt.resultJson());
 
@@ -82,11 +100,10 @@ public final class MarketplaceCheckoutAttemptApplicationService {
         CheckoutAttemptLeaseRepository.Claim claim = claimResult.get();
 
         try {
-            CheckoutPlan persistedPlan = Objects.requireNonNull(
-                    codec.decodePlan(claim.attempt().checkoutPlanJson()), "decoded checkout plan");
+            CheckoutPlan executionPlan = persistedPlan;
             Callable<CheckoutExecutionResult> operation = () -> {
-                CheckoutExecutionResult result = execution.execute(tenantId, buyerId, persistedPlan, claim.attempt().id());
-                validateResult(persistedPlan, result);
+                CheckoutExecutionResult result = execution.execute(tenantId, buyerId, executionPlan, claim.attempt().id());
+                validateResult(executionPlan, result);
                 return result;
             };
             CheckoutExecutionResult result = heartbeatRunner.execute(operation, () -> {

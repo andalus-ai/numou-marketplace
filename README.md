@@ -61,10 +61,11 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - `JdbcMarketplaceTransaction` runs work on one JDBC connection; `JdbcMarketplaceLifecycleWriter` updates a listing/storefront with optimistic compare-and-swap and appends its event before the same commit.
 - `JdbcMarketplaceOutboxStore.claim` uses PostgreSQL `FOR UPDATE SKIP LOCKED` and commits a lease before external publication. Expired leases can be reclaimed after worker failure.
 - `MarketplaceOutboxDispatcher` publishes outside the database transaction, marks delivery only when the lease token still matches, and schedules capped exponential retries. Publisher implementations must be idempotent by event ID (at-least-once delivery).
-- Event payloads are versioned by `eventType` (for example, `marketplace.listing.published.v1`); keep them tenant-scoped and free of secrets or authoritative pricing/inventory data.
+- Event payloads are versioned by `eventType` (for example, `marketplace.listing.published.v1`); keep them tenant-scoped and free of secrets or authoritative pricing/inventory data. `MarketplaceEventContract` validates known event names and supported schema versions; unknown event types and unsupported versions fail closed rather than being interpreted as an older contract.
 - `MarketplaceLifecycleEventWriter` is the application port for atomic listing/storefront transitions. Inject `JdbcMarketplaceLifecycleWriter` through the lifecycle services' event-writer constructor; the compatibility constructors retain repository-only behavior and do not emit outbox events.
 - The JDBC writer creates versioned event envelopes and persists them with the aggregate update on the same connection. The dispatcher can use `JdbcMarketplaceDiscoveryProjectionConsumer` as its publisher for the six listing/storefront visibility event types.
-- The projection consumer re-reads source listing/storefront rows (never trusting event payload content), upserts visible listings, and removes rows when a listing is paused/archived or its storefront is not active. Processing is idempotent; use event ID deduplication for any additional external subscribers.
+- The projection consumer re-reads source listing/storefront rows (never trusting event payload content), upserts visible listings, and removes rows when a listing is paused/archived or its storefront is not active. Its `marketplace-discovery-projection-v1` inbox receipt and projection mutation share one JDBC transaction, so duplicate delivery is a no-op and a failed projection rolls back its receipt.
+- V8 creates `marketplace_inbox`, keyed by consumer name + event ID. Subscribers must insert the receipt and apply their local side effect on the same connection/transaction through `JdbcMarketplaceInboxStore.processOnce`; do not commit the receipt before the side effect. Different consumers maintain independent receipts. Keep inbox retention aligned with the maximum replay/redelivery horizon.
 - The host runtime supplies dispatcher scheduling, database wiring, and any additional event subscribers. Keep the dispatcher and projection consumer in the infrastructure layer.
 
 ## Durable checkout attempts
@@ -86,6 +87,11 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 - `MarketplaceCheckoutExecutionCoordinator` sequences Pricing validation, all seller reservations, then seller-order creation. It deliberately does not capture payment or release reservations after ambiguous partial failures.
 - Host adapters must implement transactional outbox/inbox or equivalent durable delivery, propagate tenant context, and make repeated calls with identical keys return the original result.
 
+## Checkout seller-order adapter
+- `MarketplaceCheckoutSellerOrderAdapter` implements the checkout seller-order port using Marketplace's own `MarketplaceOrderApplicationService`; it does not introduce a second Order owner.
+- Checkout order creation accepts the deterministic seller-order ID from the persisted checkout plan and validates the supplied tenant/buyer against trusted execution contexts.
+- The order aggregate and PostgreSQL adapter persist Pricing quote and Inventory reservation references alongside the immutable priced line snapshot. Both references participate in the tenant-scoped idempotency fingerprint and are returned on replay.
+- Flyway V7 adds nullable checkout-reference columns for backward compatibility with non-checkout orders and enforces that the two references are supplied together.
 ## Host adapter readiness
 - See [Checkout host-adapter readiness](docs/checkout-host-adapter-readiness.md) for the verified Pricing, Inventory, and seller-order API mappings, current integration gaps, ownership rules, and required conformance evidence.
 - The current Pricing API resolves a single offering and does not yet issue Marketplace's durable multi-line time-bounded quote contract. Inventory already exposes tenant-scoped idempotent reservation/recovery operations, but the host must resolve commercial offerings to inventory item/warehouse/UOM references. Marketplace remains the seller-order owner; its checkout adapter must align deterministic planned order IDs and persist quote/reservation references atomically.
@@ -108,5 +114,5 @@ Standalone capability for multi-seller marketplace discovery and transaction orc
 ## Next slices
 1. Add a concrete host composition adapter that overrides the attempt-aware execution method, invokes Pricing/Inventory preparation before seller-order creation, and configures a versioned result codec that round-trips preparation references.
 2. Add PostgreSQL integration tests for competing synchronous checkout claims, lease expiry, heartbeat renewal, stale-token fencing, and retry exhaustion.
-3. Add event contract compatibility tests and subscriber inbox/deduplication where multiple consumers are introduced.
+3. Extend event contract compatibility and inbox retention/operations for external subscribers.
 4. Add versioned REST contracts, taxonomy synchronization, featured collections, and observability.

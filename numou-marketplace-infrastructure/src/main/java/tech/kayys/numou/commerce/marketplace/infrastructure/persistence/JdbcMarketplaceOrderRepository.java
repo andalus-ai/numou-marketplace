@@ -98,7 +98,8 @@ public final class JdbcMarketplaceOrderRepository implements MarketplaceOrderRep
         if (!tenantId.equals(proposedOrder.tenantId()))
             throw new IllegalArgumentException("Proposed order tenant does not match idempotency scope");
         String calculated = MarketplaceOrderRequestFingerprint.calculate(
-                tenantId, proposedOrder.buyerId(), proposedOrder.currency(), proposedOrder.lines());
+                tenantId, proposedOrder.buyerId(), proposedOrder.currency(), proposedOrder.lines(),
+                proposedOrder.pricingQuoteId(), proposedOrder.inventoryReservationId());
         if (!requestFingerprint.equals(calculated))
             throw new IllegalArgumentException("Fingerprint does not match the proposed order snapshot");
 

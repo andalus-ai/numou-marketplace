@@ -1,17 +1,21 @@
 package tech.kayys.numou.commerce.marketplace.infrastructure.discovery;
 
+import tech.kayys.numou.commerce.marketplace.infrastructure.outbox.JdbcMarketplaceInboxStore;
 import tech.kayys.numou.commerce.marketplace.infrastructure.outbox.JdbcMarketplaceOutboxStore;
+import tech.kayys.numou.commerce.marketplace.infrastructure.outbox.MarketplaceEventContract;
 import tech.kayys.numou.commerce.marketplace.infrastructure.outbox.MarketplaceOutboxPublisher;
 import javax.sql.DataSource;
 import java.sql.*;
 import java.util.*;
 
 /**
- * Idempotent PostgreSQL projection consumer. It re-reads authoritative Marketplace
- * listing/storefront rows and never trusts event payload fields for searchable content.
+ * Idempotent PostgreSQL projection consumer. Inbox receipt and projection changes
+ * commit together; event payload is never trusted for searchable content.
  */
 public final class JdbcMarketplaceDiscoveryProjectionConsumer implements MarketplaceOutboxPublisher {
+    private static final String CONSUMER_NAME = "marketplace-discovery-projection-v1";
     private final DataSource dataSource;
+    private final JdbcMarketplaceInboxStore inbox = new JdbcMarketplaceInboxStore();
 
     public JdbcMarketplaceDiscoveryProjectionConsumer(DataSource dataSource) {
         this.dataSource = Objects.requireNonNull(dataSource);
@@ -20,29 +24,52 @@ public final class JdbcMarketplaceDiscoveryProjectionConsumer implements Marketp
     @Override
     public void publish(JdbcMarketplaceOutboxStore.ClaimedEvent event) throws SQLException {
         Objects.requireNonNull(event, "event");
+        MarketplaceEventContract.requireSupportedVersion(event.eventType());
+        try (Connection connection = dataSource.getConnection()) {
+            connection.setAutoCommit(false);
+            try {
+                boolean firstDelivery = inbox.processOnce(connection, CONSUMER_NAME, event.eventId(),
+                        event.tenantId(), event.eventType(), event.occurredAt());
+                if (!firstDelivery) {
+                    connection.commit();
+                    return;
+                }
+                applyProjection(connection, event);
+                connection.commit();
+            } catch (Exception failure) {
+                try { connection.rollback(); } catch (SQLException rollback) { failure.addSuppressed(rollback); }
+                if (failure instanceof SQLException sql) throw sql;
+                if (failure instanceof RuntimeException runtime) throw runtime;
+                throw new SQLException("Marketplace discovery projection failed", failure);
+            }
+        }
+    }
+
+    private void applyProjection(Connection connection, JdbcMarketplaceOutboxStore.ClaimedEvent event)
+            throws SQLException {
         switch (event.eventType()) {
             case "marketplace.listing.published.v1",
                  "marketplace.listing.paused.v1",
                  "marketplace.listing.archived.v1" ->
-                    refreshListing(event.tenantId(), UUID.fromString(event.aggregateId()));
+                    refreshListing(connection, event.tenantId(), UUID.fromString(event.aggregateId()));
             case "marketplace.storefront.activated.v1",
                  "marketplace.storefront.suspended.v1",
                  "marketplace.storefront.archived.v1" ->
-                    refreshStorefront(event.tenantId(), UUID.fromString(event.aggregateId()));
-            default -> throw new IllegalArgumentException("Unsupported marketplace projection event: " + event.eventType());
+                    refreshStorefront(connection, event.tenantId(), UUID.fromString(event.aggregateId()));
+            default -> throw new IllegalArgumentException(
+                    "Unsupported marketplace projection event: " + event.eventType());
         }
     }
 
-    private void refreshStorefront(String tenantId, UUID storefrontId) throws SQLException {
+    private void refreshStorefront(Connection c, String tenantId, UUID storefrontId) throws SQLException {
         String sql = "SELECT seller_party_id FROM marketplace_storefront WHERE tenant_id=? AND id=?";
-        try (Connection c = dataSource.getConnection(); PreparedStatement s = c.prepareStatement(sql)) {
+        try (PreparedStatement s = c.prepareStatement(sql)) {
             s.setString(1, tenantId); s.setObject(2, storefrontId);
             String sellerPartyId;
             try (ResultSet r = s.executeQuery()) {
                 if (!r.next()) return;
                 sellerPartyId = r.getString(1);
             }
-            // Close the active cursor before issuing additional statements on this connection.
             refreshSeller(c, tenantId, sellerPartyId);
         }
     }
@@ -51,16 +78,12 @@ public final class JdbcMarketplaceDiscoveryProjectionConsumer implements Marketp
         String sql = "SELECT id FROM marketplace_listing WHERE tenant_id=? AND seller_party_id=?";
         try (PreparedStatement s = c.prepareStatement(sql)) {
             s.setString(1, tenantId); s.setString(2, sellerPartyId);
+            List<UUID> ids = new ArrayList<>();
             try (ResultSet r = s.executeQuery()) {
-                List<UUID> ids = new ArrayList<>();
                 while (r.next()) ids.add(r.getObject(1, UUID.class));
-                for (UUID id : ids) refreshListing(c, tenantId, id);
             }
+            for (UUID id : ids) refreshListing(c, tenantId, id);
         }
-    }
-
-    private void refreshListing(String tenantId, UUID listingId) throws SQLException {
-        try (Connection c = dataSource.getConnection()) { refreshListing(c, tenantId, listingId); }
     }
 
     private void refreshListing(Connection c, String tenantId, UUID listingId) throws SQLException {
